@@ -10,7 +10,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Almacenamiento | db01 PostgreSQL (`bd_ejecucion`) |
 | Externos | ext01 Alpaca Broker API (sandbox) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Sin código: solo documentación inicial |
+| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
 
 ## Qué hace
 
@@ -71,6 +71,19 @@ El enunciado pide que los usuarios operen a través de un broker externo. Si var
 
 - Crear cuentas por usuario requiere la **Broker API** (sandbox), no la Trading API, que opera una sola cuenta propia.
 - **PV-03:** confirmar qué tipos de orden se envían como nativos.
+
+## Ejecución local
+
+Esqueleto generado con `django-admin startproject config .` (Django 6.1.2) y la app `ejecucion`.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python manage.py test        # pruebas
+python manage.py runserver   # levanta el servicio en http://localhost:8000
+```
+
+Requiere Python 3.12 o superior. Por ahora usa SQLite; la conexión a db01 (PostgreSQL) se configura al implementar.
 
 ## Referencias
 
