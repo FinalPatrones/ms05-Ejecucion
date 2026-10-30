@@ -74,12 +74,27 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+# Con DB_HOST se usa Postgres (bd_ejecucion en db01); sin él, SQLite para
+# desarrollo y pruebas locales.
+if os.environ.get('DB_HOST'):
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'HOST': os.environ['DB_HOST'],
+            'PORT': os.environ.get('DB_PORT', '5432'),
+            'NAME': os.environ.get('DB_NAME', 'bd_ejecucion'),
+            'USER': os.environ.get('DB_USER', ''),
+            'PASSWORD': os.environ.get('DB_PASSWORD', ''),
+            'CONN_MAX_AGE': 60,
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 
 # Password validation
@@ -125,5 +140,47 @@ STATIC_URL = 'static/'
 MAILERS = {
     'default': {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+    },
+}
+
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+# RabbitMQ (inf02, vhost /critico)
+
+RABBITMQ_URL = os.environ.get('RABBITMQ_URL', 'amqp://guest:guest@localhost:5672/%2Fcritico')
+RABBITMQ_EXCHANGE = os.environ.get('RABBITMQ_EXCHANGE', 'eventos')
+RABBITMQ_COLA_MS05 = os.environ.get('RABBITMQ_COLA_MS05', 'ms05.eventos')
+
+
+# Alpaca Broker API (ext01, sandbox). Autenticación OAuth2 client credentials.
+
+ALPACA_BASE_URL = os.environ.get('ALPACA_BASE_URL', 'https://broker-api.sandbox.alpaca.markets')
+ALPACA_TOKEN_URL = os.environ.get('ALPACA_TOKEN_URL', '')
+ALPACA_CLIENT_ID = os.environ.get('ALPACA_CLIENT_ID', '')
+ALPACA_CLIENT_SECRET = os.environ.get('ALPACA_CLIENT_SECRET', '')
+ALPACA_TIMEOUT_SEGUNDOS = float(os.environ.get('ALPACA_TIMEOUT_SEGUNDOS', '10'))
+
+# 'alpaca' usa el adaptador real; 'falso' simula al broker (pruebas y desarrollo).
+BROKER_CUENTAS_BACKEND = os.environ.get('BROKER_CUENTAS_BACKEND', 'alpaca')
+
+# Backoff exponencial de la creación de cuentas: 2^intentos segundos, con tope.
+BACKOFF_TOPE_SEGUNDOS = int(os.environ.get('BACKOFF_TOPE_SEGUNDOS', '3600'))
+
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'simple': {'format': '%(asctime)s %(levelname)s %(name)s %(message)s'},
+    },
+    'handlers': {
+        'consola': {'class': 'logging.StreamHandler', 'formatter': 'simple'},
+    },
+    'root': {'handlers': ['consola'], 'level': os.environ.get('LOG_LEVEL', 'INFO')},
+    'loggers': {
+        # httpx registra cada URL a nivel INFO; se sube para no ensuciar los logs.
+        'httpx': {'level': 'WARNING'},
+        'pika': {'level': 'WARNING'},
     },
 }

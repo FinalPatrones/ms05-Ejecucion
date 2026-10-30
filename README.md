@@ -10,7 +10,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Almacenamiento | db01 PostgreSQL (`bd_ejecucion`) |
 | Externos | ext01 Alpaca Broker API (sandbox) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
+| Estado | HU-08 (creación de cuentas en el broker) implementada; órdenes pendientes |
 
 ## Qué hace
 
@@ -78,12 +78,47 @@ Esqueleto generado con `django-admin startproject config .` (Django 6.1.2) y la 
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-python manage.py test        # pruebas
+pip install -r requirements-dev.txt
+python manage.py test        # pruebas (SQLite, sin RabbitMQ ni Alpaca)
 python manage.py runserver   # levanta el servicio en http://localhost:8000
 ```
 
-Requiere Python 3.12 o superior. Por ahora usa SQLite; la conexión a db01 (PostgreSQL) se configura al implementar.
+Requiere Python 3.12 o superior. Sin `DB_HOST` usa SQLite; con `DB_HOST` usa PostgreSQL (`bd_ejecucion`).
+
+Con las credenciales reales (Infisical, carpeta `/ms05`):
+
+```bash
+infisical run --env prod --path /ms05 -- python manage.py migrate
+infisical run --env prod --path /ms05 -- python manage.py consumir_eventos
+infisical run --env prod --path /ms05 -- python manage.py trabajador_cuentas
+```
+
+Sin Alpaca: `BROKER_CUENTAS_BACKEND=falso python manage.py trabajador_cuentas --una-vez --sin-outbox`.
+
+### Variables de entorno
+
+| Variable | Uso |
+|---|---|
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | PostgreSQL en db01 |
+| `RABBITMQ_URL` | p. ej. `amqp://usuario:clave@inf02:5672/%2Fcritico` |
+| `RABBITMQ_EXCHANGE`, `RABBITMQ_COLA_MS05` | por defecto `eventos` y `ms05.eventos` |
+| `ALPACA_BASE_URL` | por defecto `https://broker-api.sandbox.alpaca.markets` |
+| `ALPACA_TOKEN_URL`, `ALPACA_CLIENT_ID`, `ALPACA_CLIENT_SECRET` | OAuth2 client credentials del sandbox |
+| `BROKER_CUENTAS_BACKEND` | `alpaca` (por defecto) o `falso` |
+| `BACKOFF_TOPE_SEGUNDOS` | tope del backoff, por defecto `3600` |
+| `DJANGO_ALLOWED_HOSTS` | debe incluir el nombre interno del servicio (p. ej. `ms05`) para que ms01 pueda llamar a `/interno/*` |
+
+## Procesos en el despliegue
+
+La misma imagen corre tres procesos; solo cambia el `command` en el compose de inf04:
+
+| Servicio | Comando | Qué hace |
+|---|---|---|
+| `ms05` | `gunicorn config.wsgi:application --bind 0.0.0.0:8000` (por defecto) | API: `/salud`, `/interno/cuentas/{usuarioId}` |
+| `ms05-consumidor` | `python manage.py consumir_eventos` | Escucha `UsuarioRegistrado` y deja la cuenta `PENDIENTE` (inbox por `eventId`). No llama a Alpaca. |
+| `ms05-trabajador` | `python manage.py trabajador_cuentas` | Cada 5 s crea en Alpaca las cuentas pendientes (backoff exponencial, respeta `429` y `Retry-After`) y publica el outbox (`CuentaBrokerCreada`). |
+
+Antes de arrancarlos hay que ejecutar `python manage.py migrate`.
 
 ## Referencias
 
