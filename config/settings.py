@@ -134,10 +134,13 @@ MAILERS = {
 
 
 # inf02 RabbitMQ — eventos de /critico (S3-03, outbox/inbox).
-# RABBITMQ_URL_CRITICO llega en ms05.datos.env (rol bases_datos de inf05). En local,
-# sin esa variable, se arma una URL por defecto al host indicado en RABBITMQ_HOST.
+# RABBITMQ_URL_CRITICO llega en ms05.datos.env (rol bases_datos de inf05), ya
+# formada. En local, sin esa variable, se arma desde sus partes. El esquema es
+# configurable (RABBITMQ_SCHEME): amqps cuando inf02 exponga TLS; por defecto
+# amqp, porque el trafico va por la red interna acciones-ud-datos.
 RABBITMQ_URL = os.environ.get('RABBITMQ_URL_CRITICO') or (
-    'amqp://{user}:{password}@{host}:{port}/%2F{vhost}'.format(
+    '{scheme}://{user}:{password}@{host}:{port}/%2F{vhost}'.format(
+        scheme=os.environ.get('RABBITMQ_SCHEME', 'amqp'),
         user=os.environ.get('RABBITMQ_USER', 'ms05'),
         password=os.environ.get('RABBITMQ_PASSWORD', ''),
         host=os.environ.get('RABBITMQ_HOST', 'localhost'),
