@@ -13,6 +13,8 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 import os
 from pathlib import Path
 
+import dj_database_url
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -74,11 +76,13 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
+# En la VPS, DATABASE_URL (db01 PostgreSQL) llega en ms05.datos.env, generado por
+# el rol bases_datos de inf05. En local, sin esa variable, se usa SQLite.
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    }
+    'default': dj_database_url.config(
+        default=f'sqlite:///{BASE_DIR / "db.sqlite3"}',
+        conn_max_age=600,
+    )
 }
 
 
@@ -127,3 +131,25 @@ MAILERS = {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
 }
+
+
+# inf02 RabbitMQ — eventos de /critico (S3-03, outbox/inbox).
+# RABBITMQ_URL_CRITICO llega en ms05.datos.env (rol bases_datos de inf05), ya
+# formada. En local, sin esa variable, se arma desde sus partes. El esquema es
+# configurable (RABBITMQ_SCHEME): amqps cuando inf02 exponga TLS; por defecto
+# amqp, porque el trafico va por la red interna acciones-ud-datos.
+RABBITMQ_URL = os.environ.get('RABBITMQ_URL_CRITICO') or (
+    '{scheme}://{user}:{password}@{host}:{port}/%2F{vhost}'.format(
+        scheme=os.environ.get('RABBITMQ_SCHEME', 'amqp'),
+        user=os.environ.get('RABBITMQ_USER', 'ms05'),
+        password=os.environ.get('RABBITMQ_PASSWORD', ''),
+        host=os.environ.get('RABBITMQ_HOST', 'localhost'),
+        port=os.environ.get('RABBITMQ_PORT', '5672'),
+        vhost=os.environ.get('RABBITMQ_VHOST', 'critico'),
+    )
+)
+# Exchange y cola definidos por inf05 (rol bases_datos). El servicio los usa en
+# modo pasivo: no los declara ni los crea.
+RABBITMQ_EXCHANGE = os.environ.get('RABBITMQ_EXCHANGE', 'acciones.eventos')
+RABBITMQ_COLA = os.environ.get('RABBITMQ_COLA', 'ms05.eventos')
+RABBITMQ_PREFETCH = int(os.environ.get('RABBITMQ_PREFETCH', '10'))

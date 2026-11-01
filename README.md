@@ -67,10 +67,85 @@ El enunciado pide que los usuarios operen a través de un broker externo. Si var
 | Aislamiento de fallos | Una caída del broker no tumba el sistema. |
 | Conciliación | Detecta y corrige diferencias entre el sistema y el broker. |
 
+## Eventos confiables: outbox e inbox (S3-03)
+
+ms05 usa dos patrones para publicar y consumir eventos **sin perderlos ni procesarlos
+dos veces**. Esta es la plantilla de referencia en Python (Django); la versión Java está
+en ms01.
+
+### Por qué
+
+Si ms01 guardara el usuario en PostgreSQL y luego publicara en RabbitMQ en pasos
+separados, una caída entre ambos perdería el evento (ms05 nunca crearía la cuenta) o
+publicaría un evento de un usuario que no se guardó. El **outbox** resuelve esto
+guardando el evento y el cambio en la misma transacción. El costo es que el evento puede
+entregarse **más de una vez** ("al menos una vez"), y por eso el consumidor necesita el
+**inbox**: si el `event_id` ya se procesó, se ignora.
+
+### Modelos (`ejecucion/models.py`)
+
+| Tabla | Para qué |
+|---|---|
+| `inbox` (`EventoInbox`) | El consumidor anota el `event_id` antes de procesar. La llave primaria da la idempotencia. |
+| `outbox` (`EventoOutbox`) | Eventos pendientes de publicar; se guardan en la misma transacción que el cambio. |
+
+Las tablas se crean con la migración `ejecucion/migrations/0001_inicial.py`
+(`python manage.py migrate`).
+
+### Consumidor — `consumir_eventos`
+
+Management command que consume la cola `ms05.eventos` (vhost `/critico`). Por cada mensaje,
+dentro de una transacción:
+
+1. `INSERT` en `inbox`. Si el `event_id` ya estaba, el evento ya se procesó → `ack` y se ignora.
+2. Hace el trabajo (p. ej. crear la cuenta del usuario en el broker).
+3. `commit`.
+4. `ack` a RabbitMQ **después** del commit, nunca antes.
+
+Manejo de errores:
+
+- **Transitorio** (RabbitMQ u otro servicio no responde): `nack` con reencolado → se reintenta.
+- **Permanente** (mensaje mal formado): `nack` sin reencolar → el mensaje va a la **DLQ**
+  (`ms05.eventos.dlq`). Nunca se deja un mensaje reintentándose en bucle infinito.
+
+```bash
+python manage.py consumir_eventos
+```
+
+En la VPS corre como un contenedor aparte del servidor web (`ms05-consumidor` en el
+compose de inf04).
+
+### Publicador — `publicar_outbox`
+
+Management command que, en bucle, lee las filas de `outbox` con `publicado_en IS NULL`
+(usando `select_for_update(skip_locked=True)` para que dos réplicas no tomen la misma
+fila), las publica en el exchange `acciones.eventos` con el `event_id` como `message_id`,
+entrega persistente y *publisher confirms*, y solo al recibir la confirmación marca
+`publicado_en`. Si RabbitMQ está caído, las filas esperan y se publican al volver.
+
+```bash
+python manage.py publicar_outbox
+```
+
+### Ojo con
+
+- El `ack` va **después** del commit en la base, nunca antes.
+- No guardar datos sensibles (contraseñas, códigos MFA) en el payload: el outbox y los
+  eventos quedan registrados.
+- El orden entre réplicas no está garantizado: no diseñar consumidores que dependan de
+  recibir los eventos en orden estricto.
+- El exchange, la cola y los *bindings* los crea inf05-Ansible; el servicio los usa en
+  modo pasivo (no los declara).
+- **Limpieza (pendiente):** las filas publicadas del `outbox` se archivan o borran pasados
+  N días (por implementar).
+
 ## Pendientes
 
 - Crear cuentas por usuario requiere la **Broker API** (sandbox), no la Trading API, que opera una sola cuenta propia.
 - **PV-03:** confirmar qué tipos de orden se envían como nativos.
+- El manejador de `UsuarioRegistrado` en `consumir_eventos` registra el evento pero aún
+  **no crea la cuenta en el broker** (lógica de negocio pendiente); el mecanismo
+  outbox/inbox sí queda funcional de extremo a extremo.
 
 ## Ejecución local
 
@@ -79,11 +154,20 @@ Esqueleto generado con `django-admin startproject config .` (Django 6.1.2) y la 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python manage.py test        # pruebas
-python manage.py runserver   # levanta el servicio en http://localhost:8000
+python manage.py migrate      # crea las tablas (inbox, outbox) en la base
+python manage.py test         # pruebas
+python manage.py runserver    # servidor web en http://localhost:8000
+python manage.py consumir_eventos   # (en otra terminal) consumidor de eventos
 ```
 
-Requiere Python 3.12 o superior. Por ahora usa SQLite; la conexión a db01 (PostgreSQL) se configura al implementar.
+Requiere Python 3.12 o superior.
+
+**Base de datos:** se configura con `DATABASE_URL`. En la VPS llega en `ms05.datos.env`
+(db01 PostgreSQL, generado por inf05). En local, sin esa variable, se usa SQLite.
+
+**RabbitMQ:** el consumidor y el publicador leen `RABBITMQ_URL_CRITICO` (o las variables
+`RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `RABBITMQ_PORT`). Sin RabbitMQ,
+`consumir_eventos` reintenta la conexión cada pocos segundos sin caerse.
 
 ## Referencias
 
