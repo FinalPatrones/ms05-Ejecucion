@@ -1,2 +1,7 @@
 Django==6.1.2
 gunicorn>=23
+# db01 PostgreSQL (DATABASE_URL llega en ms05.datos.env desde inf05).
+psycopg[binary]>=3.2
+dj-database-url>=2.3
+# inf02 RabbitMQ (consumidor del inbox y publicador del outbox, S3-03).
+pika>=1.3

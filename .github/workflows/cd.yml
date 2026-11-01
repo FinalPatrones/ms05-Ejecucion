@@ -30,7 +30,9 @@ jobs:
         run: docker build -t "acciones-ud/$SERVICIO:latest" .
 
       - name: Levantar servicio
-        run: docker compose -f "$COMPOSE" up -d --no-deps "$SERVICIO"
+        # Recrea el web (ms05) y el consumidor de eventos (ms05-consumidor),
+        # que comparten la misma imagen acciones-ud/ms05:latest.
+        run: docker compose -f "$COMPOSE" up -d --no-deps "$SERVICIO" "$SERVICIO-consumidor"
 
       - name: Verificar salud
         run: |
