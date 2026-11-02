@@ -1,113 +1,98 @@
-"""Consumidor de eventos de inf02 con inbox idempotente (S3-03).
+"""Consumidor de eventos de inf02 con inbox idempotente (S3-03, HU-08).
 
-Consume la cola ``ms05.eventos`` (vhost ``/critico``). Por cada mensaje:
+Consume la cola ``ms05.eventos`` (vhost ``/critico``). Por cada
+``UsuarioRegistrado``, dentro de una transacción:
 
-1. Abre una transacción y hace ``INSERT`` en la tabla ``inbox``. Si el
-   ``event_id`` ya estaba, el evento ya se procesó: ``ack`` y se ignora
-   (idempotencia frente a la entrega "al menos una vez" de RabbitMQ).
-2. Hace el trabajo (p. ej. crear la cuenta del usuario en el broker).
+1. ``INSERT`` en la tabla ``inbox``. Si el ``event_id`` ya estaba, el evento ya
+   se procesó: ``ack`` y se ignora (entrega "al menos una vez" de RabbitMQ).
+2. Registra la cuenta del usuario como ``PENDIENTE``. No llama a Alpaca; de eso
+   se encarga ``trabajador_cuentas``, así una caída del broker no bloquea la cola.
 3. ``commit``.
 4. ``ack`` a RabbitMQ DESPUÉS del commit, nunca antes.
 
 Errores:
-- Transitorio: ``nack`` con reencolado (requeue=True).
+- Transitorio (p. ej. la base no responde): ``nack`` con reencolado.
 - Permanente (mensaje mal formado): ``nack`` sin reencolar -> va a la DLQ.
 
 La topología (exchange, cola, bindings, DLQ) la crea inf05; aquí se usa en modo
 pasivo. El consumidor corre como proceso aparte del servidor web (ver inf04).
 """
-import json
+
 import logging
+import signal
 import time
 
-import pika
+import pika.exceptions
 from django.conf import settings
 from django.core.management.base import BaseCommand
-from django.db import IntegrityError, transaction
+from django.db import close_old_connections
 
-from ejecucion.models import EventoInbox
+from ...mensajeria import rabbit
+from ...mensajeria.sobre import SobreInvalido, leer_sobre
+from ...servicios.cuentas import USUARIO_REGISTRADO, registrar_usuario
 
 log = logging.getLogger(__name__)
 
+ESPERA_RECONEXION_SEGUNDOS = 5
+ESPERA_ERROR_BD_SEGUNDOS = 5
 
-class EventoMalFormado(Exception):
-    """Error permanente: el mensaje no se puede procesar, va a la DLQ."""
+
+def procesar_mensaje(canal, metodo, propiedades, cuerpo):
+    """Callback de pika. Hace ack solo cuando el cambio ya quedó guardado."""
+    close_old_connections()
+    try:
+        sobre = leer_sobre(cuerpo)
+    except SobreInvalido as exc:
+        log.error('Mensaje descartado, sobre inválido (va a la DLQ): %s', exc)
+        canal.basic_nack(delivery_tag=metodo.delivery_tag, requeue=False)
+        return
+
+    if sobre['tipo'] != USUARIO_REGISTRADO:
+        log.info('Evento %s sin manejador (tipo %s); se ignora', sobre['eventId'], sobre['tipo'])
+        canal.basic_ack(delivery_tag=metodo.delivery_tag)
+        return
+
+    try:
+        registrar_usuario(sobre)
+    except SobreInvalido as exc:
+        log.error('Evento %s descartado (va a la DLQ): %s', sobre['eventId'], exc)
+        canal.basic_nack(delivery_tag=metodo.delivery_tag, requeue=False)
+        return
+    except Exception:
+        # Fallo de base de datos u otro error temporal: se devuelve a la cola.
+        log.exception('Error procesando el evento %s; se reencola', sobre['eventId'])
+        time.sleep(ESPERA_ERROR_BD_SEGUNDOS)
+        canal.basic_nack(delivery_tag=metodo.delivery_tag, requeue=True)
+        return
+
+    # ack DESPUÉS del commit (el commit ocurrió dentro de registrar_usuario).
+    canal.basic_ack(delivery_tag=metodo.delivery_tag)
+
+
+def _detener(signum, frame):
+    raise KeyboardInterrupt
 
 
 class Command(BaseCommand):
     help = 'Consume los eventos de inf02 (cola ms05.eventos) con inbox idempotente.'
 
     def handle(self, *args, **opciones):
-        parametros = pika.URLParameters(settings.RABBITMQ_URL)
-        parametros.heartbeat = 60
-        parametros.blocked_connection_timeout = 30
-
+        signal.signal(signal.SIGTERM, _detener)
         while True:
+            conexion = None
             try:
-                self._consumir(parametros)
-            except (pika.exceptions.AMQPConnectionError,
-                    pika.exceptions.StreamLostError) as exc:
-                log.warning('Conexión con RabbitMQ perdida (%s); reintentando en 5 s', exc)
-                time.sleep(5)
-
-    def _consumir(self, parametros):
-        conexion = pika.BlockingConnection(parametros)
-        canal = conexion.channel()
-        canal.basic_qos(prefetch_count=settings.RABBITMQ_PREFETCH)
-        canal.basic_consume(
-            queue=settings.RABBITMQ_COLA,
-            on_message_callback=self._al_recibir,
-            auto_ack=False,
-        )
-        self.stdout.write(f'Consumiendo {settings.RABBITMQ_COLA}…')
-        try:
-            canal.start_consuming()
-        finally:
-            conexion.close()
-
-    def _al_recibir(self, canal, metodo, propiedades, cuerpo):
-        try:
-            self._procesar(propiedades, cuerpo)
-        except EventoMalFormado as exc:
-            log.error('Evento mal formado, va a la DLQ: %s', exc)
-            canal.basic_nack(metodo.delivery_tag, requeue=False)
-            return
-        except Exception as exc:  # noqa: BLE001 — error transitorio: reencolar
-            log.exception('Error transitorio procesando el evento: %s', exc)
-            canal.basic_nack(metodo.delivery_tag, requeue=True)
-            return
-        # ack DESPUÉS del commit (el commit ocurrió dentro de _procesar).
-        canal.basic_ack(metodo.delivery_tag)
-
-    def _procesar(self, propiedades, cuerpo):
-        event_id = getattr(propiedades, 'message_id', None)
-        try:
-            datos = json.loads(cuerpo)
-        except (ValueError, TypeError) as exc:
-            raise EventoMalFormado(f'JSON inválido: {exc}') from exc
-
-        event_id = event_id or datos.get('eventId')
-        tipo = datos.get('tipo')
-        if not event_id or not tipo:
-            raise EventoMalFormado('falta eventId o tipo')
-
-        with transaction.atomic():
-            try:
-                EventoInbox.objects.create(event_id=event_id, tipo=tipo)
-            except IntegrityError:
-                # Ya procesado: idempotencia. Se hace ack y se ignora.
-                log.info('Evento %s ya procesado; se ignora', event_id)
+                conexion = rabbit.conectar()
+                canal = conexion.channel()
+                canal.basic_qos(prefetch_count=settings.RABBITMQ_PREFETCH)
+                canal.basic_consume(queue=settings.RABBITMQ_COLA, on_message_callback=procesar_mensaje)
+                log.info('Escuchando la cola %s', settings.RABBITMQ_COLA)
+                canal.start_consuming()
+            except KeyboardInterrupt:
+                log.info('Deteniendo el consumidor')
+                if conexion and conexion.is_open:
+                    conexion.close()
                 return
-            self._manejar(tipo, datos)
-
-    def _manejar(self, tipo, datos):
-        """Despacha el evento a su manejador. Aquí irá la lógica de negocio.
-
-        Para ``UsuarioRegistrado`` (S3-03), creará la cuenta del usuario en el
-        broker (ext01 Alpaca) y guardará el mapeo. De momento solo se registra.
-        """
-        if tipo == 'UsuarioRegistrado':
-            log.info('UsuarioRegistrado recibido: %s', datos.get('eventId'))
-            # TODO: crear la cuenta en el broker y publicar CuentaBrokerCreada.
-        else:
-            log.info('Evento %s sin manejador; se marca como procesado', tipo)
+            except pika.exceptions.AMQPError as exc:
+                log.warning('Conexión con RabbitMQ perdida (%s); reintento en %ss',
+                            type(exc).__name__, ESPERA_RECONEXION_SEGUNDOS)
+                time.sleep(ESPERA_RECONEXION_SEGUNDOS)

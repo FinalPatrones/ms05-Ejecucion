@@ -132,6 +132,8 @@ MAILERS = {
     },
 }
 
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
 
 # inf02 RabbitMQ — eventos de /critico (S3-03, outbox/inbox).
 # RABBITMQ_URL_CRITICO llega en ms05.datos.env (rol bases_datos de inf05), ya
@@ -153,3 +155,36 @@ RABBITMQ_URL = os.environ.get('RABBITMQ_URL_CRITICO') or (
 RABBITMQ_EXCHANGE = os.environ.get('RABBITMQ_EXCHANGE', 'acciones.eventos')
 RABBITMQ_COLA = os.environ.get('RABBITMQ_COLA', 'ms05.eventos')
 RABBITMQ_PREFETCH = int(os.environ.get('RABBITMQ_PREFETCH', '10'))
+
+
+# Alpaca Broker API (ext01, sandbox). Autenticación OAuth2 client credentials.
+
+ALPACA_BASE_URL = os.environ.get('ALPACA_BASE_URL', 'https://broker-api.sandbox.alpaca.markets')
+ALPACA_TOKEN_URL = os.environ.get('ALPACA_TOKEN_URL', '')
+ALPACA_CLIENT_ID = os.environ.get('ALPACA_CLIENT_ID', '')
+ALPACA_CLIENT_SECRET = os.environ.get('ALPACA_CLIENT_SECRET', '')
+ALPACA_TIMEOUT_SEGUNDOS = float(os.environ.get('ALPACA_TIMEOUT_SEGUNDOS', '10'))
+
+# 'alpaca' usa el adaptador real; 'falso' simula al broker (pruebas y desarrollo).
+BROKER_CUENTAS_BACKEND = os.environ.get('BROKER_CUENTAS_BACKEND', 'alpaca')
+
+# Backoff exponencial de la creación de cuentas: 2^intentos segundos, con tope.
+BACKOFF_TOPE_SEGUNDOS = int(os.environ.get('BACKOFF_TOPE_SEGUNDOS', '3600'))
+
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'simple': {'format': '%(asctime)s %(levelname)s %(name)s %(message)s'},
+    },
+    'handlers': {
+        'consola': {'class': 'logging.StreamHandler', 'formatter': 'simple'},
+    },
+    'root': {'handlers': ['consola'], 'level': os.environ.get('LOG_LEVEL', 'INFO')},
+    'loggers': {
+        # httpx registra cada URL a nivel INFO; se sube para no ensuciar los logs.
+        'httpx': {'level': 'WARNING'},
+        'pika': {'level': 'WARNING'},
+    },
+}

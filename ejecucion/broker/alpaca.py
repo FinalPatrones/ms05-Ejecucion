@@ -1,0 +1,227 @@
+"""Adaptador real hacia Alpaca Broker API (capa anticorrupción).
+
+Ningún tipo ni estado de Alpaca sale de este módulo: todo se traduce a
+ResultadoCreacion. Nunca se loguean documento, fecha de nacimiento ni tokens.
+"""
+
+import logging
+import time
+from email.utils import parsedate_to_datetime
+
+import httpx
+from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
+from django.utils import timezone
+
+from .puertos import ResultadoCreacion
+
+log = logging.getLogger(__name__)
+
+# Margen para renovar el token antes de que venza.
+MARGEN_TOKEN_SEGUNDOS = 60
+LARGO_MAXIMO_MOTIVO = 500
+
+
+class DatosIncompletos(ValueError):
+    """Al payload del usuario le falta un campo que Alpaca exige."""
+
+
+class ErrorAutenticacion(Exception):
+    """No se pudo obtener el token OAuth2. Es un problema nuestro, no del usuario."""
+
+
+def _requerido(datos, *ruta):
+    valor = datos
+    for clave in ruta:
+        if not isinstance(valor, dict) or valor.get(clave) in (None, '', []):
+            raise DatosIncompletos('.'.join(ruta))
+        valor = valor[clave]
+    return valor
+
+
+def mapear_a_alpaca(datos):
+    """Traduce el payload interno de UsuarioRegistrado al cuerpo de POST /v1/accounts."""
+    direccion = _requerido(datos, 'direccion')
+    documento = _requerido(datos, 'documento')
+    lineas = _requerido(direccion, 'lineas')
+    contacto = {
+        'email_address': _requerido(datos, 'correo'),
+        'phone_number': _requerido(datos, 'telefono'),
+        'street_address': lineas if isinstance(lineas, list) else [lineas],
+        'city': _requerido(direccion, 'ciudad'),
+        'postal_code': _requerido(direccion, 'codigoPostal'),
+        'country': _requerido(direccion, 'pais'),
+    }
+    if direccion.get('estado'):
+        contacto['state'] = direccion['estado']
+
+    pais_ciudadania = _requerido(datos, 'paisCiudadania')
+    identidad = {
+        'given_name': _requerido(datos, 'nombres'),
+        'family_name': _requerido(datos, 'apellidos'),
+        'date_of_birth': _requerido(datos, 'fechaNacimiento'),
+        'tax_id': _requerido(documento, 'numero'),
+        'tax_id_type': documento.get('tipo') or 'NOT_SPECIFIED',
+        'country_of_citizenship': pais_ciudadania,
+        'country_of_birth': datos.get('paisNacimiento') or pais_ciudadania,
+        'country_of_tax_residence': datos.get('paisResidenciaFiscal') or pais_ciudadania,
+        'funding_source': datos.get('fuenteFondos') or ['employment_income'],
+    }
+
+    divulgaciones = datos.get('divulgaciones') or {}
+    acuerdos = _requerido(datos, 'acuerdos')
+    return {
+        'contact': contacto,
+        'identity': identidad,
+        'disclosures': {
+            'is_control_person': bool(divulgaciones.get('esPersonaDeControl', False)),
+            'is_affiliated_exchange_or_finra': bool(divulgaciones.get('afiliadoBolsaOFinra', False)),
+            'is_politically_exposed': bool(divulgaciones.get('expuestoPoliticamente', False)),
+            'immediate_family_exposed': bool(divulgaciones.get('familiarExpuesto', False)),
+        },
+        'agreements': [
+            {
+                'agreement': _requerido(a, 'tipo'),
+                'signed_at': _requerido(a, 'firmadoEn'),
+                'ip_address': _requerido(a, 'ip'),
+            }
+            for a in acuerdos
+        ],
+    }
+
+
+def _segundos_retry_after(valor):
+    if not valor:
+        return None
+    try:
+        return max(0, int(valor))
+    except ValueError:
+        pass
+    try:
+        fecha = parsedate_to_datetime(valor)
+    except (TypeError, ValueError):
+        return None
+    return max(0, int((fecha - timezone.now()).total_seconds()))
+
+
+def _motivo_de(respuesta):
+    try:
+        cuerpo = respuesta.json()
+        mensaje = cuerpo.get('message') if isinstance(cuerpo, dict) else None
+    except ValueError:
+        mensaje = None
+    mensaje = mensaje or respuesta.text or f'HTTP {respuesta.status_code}'
+    return mensaje[:LARGO_MAXIMO_MOTIVO]
+
+
+class AlpacaBrokerCuentas:
+    def __init__(self, base_url, token_url, client_id, client_secret, timeout=10.0, http=None):
+        if not (token_url and client_id and client_secret):
+            raise ImproperlyConfigured('Faltan ALPACA_TOKEN_URL, ALPACA_CLIENT_ID o ALPACA_CLIENT_SECRET')
+        self._base_url = base_url.rstrip('/')
+        self._token_url = token_url
+        self._client_id = client_id
+        self._client_secret = client_secret
+        self._http = http or httpx.Client(timeout=timeout)
+        self._token = None
+        self._token_vence = 0.0
+
+    @classmethod
+    def desde_settings(cls):
+        return cls(
+            base_url=settings.ALPACA_BASE_URL,
+            token_url=settings.ALPACA_TOKEN_URL,
+            client_id=settings.ALPACA_CLIENT_ID,
+            client_secret=settings.ALPACA_CLIENT_SECRET,
+            timeout=settings.ALPACA_TIMEOUT_SEGUNDOS,
+        )
+
+    # --- OAuth2 client credentials ---
+
+    def _obtener_token(self, forzar=False):
+        if not forzar and self._token and time.monotonic() < self._token_vence - MARGEN_TOKEN_SEGUNDOS:
+            return self._token
+        try:
+            r = self._http.post(self._token_url, data={
+                'grant_type': 'client_credentials',
+                'client_id': self._client_id,
+                'client_secret': self._client_secret,
+            })
+        except httpx.HTTPError as exc:
+            raise ErrorAutenticacion(f'sin respuesta del servidor de tokens ({type(exc).__name__})') from exc
+        if r.status_code != 200:
+            raise ErrorAutenticacion(f'el servidor de tokens respondió {r.status_code}')
+        cuerpo = r.json()
+        self._token = cuerpo['access_token']
+        self._token_vence = time.monotonic() + float(cuerpo.get('expires_in', 0))
+        log.info('Token de Alpaca renovado (vence en %ss)', cuerpo.get('expires_in'))
+        return self._token
+
+    def _peticion(self, metodo, ruta, **kwargs):
+        """Hace la petición autenticada; ante 401 renueva el token una sola vez."""
+        url = f'{self._base_url}{ruta}'
+        r = self._http.request(metodo, url, headers={'Authorization': f'Bearer {self._obtener_token()}'}, **kwargs)
+        if r.status_code == 401:
+            r = self._http.request(
+                metodo, url, headers={'Authorization': f'Bearer {self._obtener_token(forzar=True)}'}, **kwargs)
+        return r
+
+    # --- Puerto BrokerCuentas ---
+
+    def crear_cuenta(self, datos):
+        try:
+            cuerpo = mapear_a_alpaca(datos)
+        except DatosIncompletos as exc:
+            return ResultadoCreacion.rechazado(f'falta el dato obligatorio: {exc}')
+
+        try:
+            r = self._peticion('POST', '/v1/accounts', json=cuerpo)
+        except ErrorAutenticacion as exc:
+            log.error('No se pudo autenticar con Alpaca: %s', exc)
+            return ResultadoCreacion.reintentar(f'autenticación con el broker: {exc}')
+        except httpx.TimeoutException:
+            log.warning('Timeout creando cuenta en Alpaca')
+            return ResultadoCreacion.reintentar('timeout del broker')
+        except httpx.HTTPError as exc:
+            log.warning('Error de red creando cuenta en Alpaca: %s', type(exc).__name__)
+            return ResultadoCreacion.reintentar(f'error de red con el broker ({type(exc).__name__})')
+
+        log.info('Alpaca POST /v1/accounts respondió %s', r.status_code)
+        if r.is_success:
+            cuenta = r.json()
+            return ResultadoCreacion.ok(cuenta['id'], cuenta.get('status', ''))
+        if r.status_code == 409:
+            return self._resolver_conflicto(cuerpo['contact']['email_address'], r)
+        if r.status_code == 429:
+            return ResultadoCreacion.reintentar(
+                'límite de peticiones del broker (429)', _segundos_retry_after(r.headers.get('Retry-After')))
+        if r.status_code >= 500 or r.status_code in (401, 403, 408):
+            # 401/403 tras renovar el token es un problema de credenciales nuestras, no del usuario.
+            return ResultadoCreacion.reintentar(f'el broker respondió {r.status_code}')
+        return ResultadoCreacion.rechazado(_motivo_de(r))
+
+    def _resolver_conflicto(self, correo, respuesta_409):
+        """409: ya existe una cuenta con ese correo.
+
+        Pasa si un intento anterior creó la cuenta pero el proceso cayó antes de
+        guardar el resultado. Se busca la cuenta y se adopta.
+        """
+        try:
+            r = self._peticion('GET', '/v1/accounts', params={'query': correo})
+        except (ErrorAutenticacion, httpx.HTTPError) as exc:
+            return ResultadoCreacion.reintentar(f'409 sin poder consultar la cuenta existente ({type(exc).__name__})')
+        if not r.is_success:
+            return ResultadoCreacion.reintentar(f'409 y la búsqueda de la cuenta respondió {r.status_code}')
+
+        cuentas = r.json() or []
+        coincidentes = [
+            c for c in cuentas
+            if str((c.get('contact') or {}).get('email_address', '')).lower() == correo.lower()
+        ]
+        if not coincidentes and len(cuentas) == 1:
+            coincidentes = cuentas
+        if len(coincidentes) == 1:
+            cuenta = coincidentes[0]
+            log.info('Cuenta existente en Alpaca adoptada tras 409')
+            return ResultadoCreacion.ok(cuenta['id'], cuenta.get('status', ''))
+        return ResultadoCreacion.rechazado(_motivo_de(respuesta_409))

@@ -17,6 +17,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
+from ejecucion.mensajeria.sobre import serializar
 from ejecucion.models import EventoOutbox
 
 log = logging.getLogger(__name__)
@@ -65,7 +66,7 @@ class Command(BaseCommand):
                 canal.basic_publish(
                     exchange=settings.RABBITMQ_EXCHANGE,
                     routing_key=evento.tipo,
-                    body=EventoOutbox._meta.get_field('payload').value_to_string(evento),
+                    body=serializar(evento.payload),
                     properties=pika.BasicProperties(
                         message_id=str(evento.event_id),
                         content_type='application/json',

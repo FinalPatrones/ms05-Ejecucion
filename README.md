@@ -10,7 +10,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Almacenamiento | db01 PostgreSQL (`bd_ejecucion`) |
 | Externos | ext01 Alpaca Broker API (sandbox) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
+| Estado | HU-08 (creación de cuentas en el broker) implementada; órdenes pendientes |
 
 ## Qué hace
 
@@ -86,11 +86,12 @@ entregarse **más de una vez** ("al menos una vez"), y por eso el consumidor nec
 
 | Tabla | Para qué |
 |---|---|
+| `cuenta_broker` (`CuentaBroker`) | Mapeo usuario ↔ cuenta en Alpaca, estado de su creación y reintentos (HU-08). |
 | `inbox` (`EventoInbox`) | El consumidor anota el `event_id` antes de procesar. La llave primaria da la idempotencia. |
 | `outbox` (`EventoOutbox`) | Eventos pendientes de publicar; se guardan en la misma transacción que el cambio. |
 
-Las tablas se crean con la migración `ejecucion/migrations/0001_inicial.py`
-(`python manage.py migrate`).
+Las tablas se crean con las migraciones `0001_inicial` (inbox, outbox) y
+`0002_cuenta_broker` (`python manage.py migrate`).
 
 ### Consumidor — `consumir_eventos`
 
@@ -98,7 +99,8 @@ Management command que consume la cola `ms05.eventos` (vhost `/critico`). Por ca
 dentro de una transacción:
 
 1. `INSERT` en `inbox`. Si el `event_id` ya estaba, el evento ya se procesó → `ack` y se ignora.
-2. Hace el trabajo (p. ej. crear la cuenta del usuario en el broker).
+2. Hace el trabajo: para `UsuarioRegistrado`, registra la cuenta como `PENDIENTE`
+   (la crea en Alpaca `trabajador_cuentas`, aparte).
 3. `commit`.
 4. `ack` a RabbitMQ **después** del commit, nunca antes.
 
@@ -143,9 +145,6 @@ python manage.py publicar_outbox
 
 - Crear cuentas por usuario requiere la **Broker API** (sandbox), no la Trading API, que opera una sola cuenta propia.
 - **PV-03:** confirmar qué tipos de orden se envían como nativos.
-- El manejador de `UsuarioRegistrado` en `consumir_eventos` registra el evento pero aún
-  **no crea la cuenta en el broker** (lógica de negocio pendiente); el mecanismo
-  outbox/inbox sí queda funcional de extremo a extremo.
 
 ## Ejecución local
 
@@ -153,11 +152,13 @@ Esqueleto generado con `django-admin startproject config .` (Django 6.1.2) y la 
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-python manage.py migrate      # crea las tablas (inbox, outbox) en la base
-python manage.py test         # pruebas
+pip install -r requirements-dev.txt
+python manage.py migrate      # crea las tablas (cuenta_broker, inbox, outbox)
+python manage.py test         # pruebas (SQLite, sin RabbitMQ ni Alpaca)
 python manage.py runserver    # servidor web en http://localhost:8000
-python manage.py consumir_eventos   # (en otra terminal) consumidor de eventos
+python manage.py consumir_eventos     # (en otra terminal) consumidor de eventos
+python manage.py trabajador_cuentas   # (en otra terminal) crea las cuentas en Alpaca
+python manage.py publicar_outbox      # (en otra terminal) publica el outbox
 ```
 
 Requiere Python 3.12 o superior.
@@ -168,6 +169,32 @@ Requiere Python 3.12 o superior.
 **RabbitMQ:** el consumidor y el publicador leen `RABBITMQ_URL_CRITICO` (o las variables
 `RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `RABBITMQ_PORT`). Sin RabbitMQ,
 `consumir_eventos` reintenta la conexión cada pocos segundos sin caerse.
+
+Sin Alpaca: `BROKER_CUENTAS_BACKEND=falso python manage.py trabajador_cuentas --una-vez`.
+
+### Variables de entorno
+
+| Variable | Uso |
+|---|---|
+| `DATABASE_URL` | PostgreSQL en db01 (sin ella, SQLite) |
+| `RABBITMQ_URL_CRITICO` | URL completa de inf02 (o `RABBITMQ_SCHEME`, `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `RABBITMQ_VHOST`) |
+| `RABBITMQ_EXCHANGE`, `RABBITMQ_COLA`, `RABBITMQ_PREFETCH` | por defecto `acciones.eventos`, `ms05.eventos` y `10` |
+| `ALPACA_BASE_URL` | por defecto `https://broker-api.sandbox.alpaca.markets` |
+| `ALPACA_TOKEN_URL`, `ALPACA_CLIENT_ID`, `ALPACA_CLIENT_SECRET` | OAuth2 client credentials del sandbox |
+| `BROKER_CUENTAS_BACKEND` | `alpaca` (por defecto) o `falso` |
+| `BACKOFF_TOPE_SEGUNDOS` | tope del backoff, por defecto `3600` |
+| `DJANGO_ALLOWED_HOSTS` | debe incluir el nombre interno del servicio (p. ej. `ms05`) para que ms01 pueda llamar a `/interno/*` |
+
+## Procesos en el despliegue
+
+La misma imagen corre cuatro procesos; solo cambia el `command` en el compose de inf04:
+
+| Servicio | Comando | Qué hace |
+|---|---|---|
+| `ms05` | `gunicorn config.wsgi:application --bind 0.0.0.0:8000` (por defecto) | API: `/salud`, `/interno/cuentas/{usuarioId}`. Con `MS05_MIGRAR=1` aplica las migraciones al arrancar. |
+| `ms05-consumidor` | `python manage.py consumir_eventos` | Escucha `UsuarioRegistrado` y deja la cuenta `PENDIENTE` (inbox por `eventId`). No llama a Alpaca. |
+| `ms05-trabajador` | `python manage.py trabajador_cuentas` | Cada 5 s crea en Alpaca las cuentas pendientes (backoff exponencial, respeta `429` y `Retry-After`) y escribe `CuentaBrokerCreada` en el outbox. |
+| `ms05-publicador` | `python manage.py publicar_outbox` | Publica en RabbitMQ los eventos pendientes del outbox. |
 
 ## Referencias
 
