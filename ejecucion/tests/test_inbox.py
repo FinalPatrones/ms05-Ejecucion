@@ -3,7 +3,7 @@ import uuid
 from django.test import TestCase
 
 from ejecucion.mensajeria.sobre import SobreInvalido
-from ejecucion.models import CuentaBroker, InboxEvento
+from ejecucion.models import CuentaBroker, EventoInbox
 from ejecucion.servicios.cuentas import registrar_usuario
 
 from .datos import sobre_usuario_registrado
@@ -27,7 +27,7 @@ class RegistrarUsuarioTests(TestCase):
         self.assertTrue(registrar_usuario(sobre))
         self.assertFalse(registrar_usuario(sobre))
 
-        self.assertEqual(InboxEvento.objects.count(), 1)
+        self.assertEqual(EventoInbox.objects.count(), 1)
         self.assertEqual(CuentaBroker.objects.count(), 1)
 
     def test_otro_evento_del_mismo_usuario_no_duplica_la_cuenta(self):
@@ -35,11 +35,11 @@ class RegistrarUsuarioTests(TestCase):
         registrar_usuario(sobre_usuario_registrado(usuario))
         registrar_usuario(sobre_usuario_registrado(usuario))
 
-        self.assertEqual(InboxEvento.objects.count(), 2)
+        self.assertEqual(EventoInbox.objects.count(), 2)
         self.assertEqual(CuentaBroker.objects.count(), 1)
 
     def test_usuario_id_invalido(self):
         sobre = sobre_usuario_registrado(usuarioId='no-es-uuid')
         with self.assertRaises(SobreInvalido):
             registrar_usuario(sobre)
-        self.assertFalse(InboxEvento.objects.exists())
+        self.assertFalse(EventoInbox.objects.exists())

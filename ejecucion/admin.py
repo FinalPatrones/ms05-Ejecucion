@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import CuentaBroker, InboxEvento, OutboxEvento
+from .models import CuentaBroker, EventoInbox, EventoOutbox
 
 
 class SoloLecturaAdmin(admin.ModelAdmin):
@@ -21,13 +21,13 @@ class CuentaBrokerAdmin(admin.ModelAdmin):
     readonly_fields = ('creado_en', 'actualizado_en')
 
 
-@admin.register(InboxEvento)
-class InboxEventoAdmin(SoloLecturaAdmin):
-    list_display = ('event_id', 'tipo', 'recibido_en')
+@admin.register(EventoInbox)
+class EventoInboxAdmin(SoloLecturaAdmin):
+    list_display = ('event_id', 'tipo', 'procesado_en')
     list_filter = ('tipo',)
 
 
-@admin.register(OutboxEvento)
-class OutboxEventoAdmin(SoloLecturaAdmin):
-    list_display = ('id', 'tipo', 'creado_en', 'publicado_en', 'intentos_publicacion')
+@admin.register(EventoOutbox)
+class EventoOutboxAdmin(SoloLecturaAdmin):
+    list_display = ('event_id', 'tipo', 'creado_en', 'publicado_en')
     list_filter = ('tipo',)

@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from ejecucion.broker.falso import BrokerCuentasFalso
 from ejecucion.broker.puertos import ResultadoCreacion
-from ejecucion.models import CuentaBroker, OutboxEvento
+from ejecucion.models import CuentaBroker, EventoOutbox
 from ejecucion.servicios.cuentas import calcular_backoff, procesar_pendientes, registrar_usuario
 
 from .datos import sobre_usuario_registrado
@@ -28,10 +28,10 @@ class ProcesarPendientesTests(TestCase):
         self.assertIsNotNone(self.cuenta.alpaca_account_id)
         self.assertEqual(self.cuenta.estado_alpaca, 'SUBMITTED')
         self.assertIsNone(self.cuenta.datos_registro)  # no quedan datos sensibles
-        evento = OutboxEvento.objects.get()
+        evento = EventoOutbox.objects.get()
         self.assertEqual(evento.tipo, 'CuentaBrokerCreada')
         self.assertIsNone(evento.publicado_en)
-        self.assertEqual(evento.payload['eventId'], str(evento.id))
+        self.assertEqual(evento.payload['eventId'], str(evento.event_id))
         self.assertEqual(evento.payload['datos'], {
             'usuarioId': str(self.cuenta.usuario_id),
             'alpacaAccountId': str(self.cuenta.alpaca_account_id),
@@ -49,7 +49,7 @@ class ProcesarPendientesTests(TestCase):
         self.assertEqual(self.cuenta.intentos, 1)
         self.assertEqual(self.cuenta.proximo_intento_en, ahora + timedelta(seconds=2))
         self.assertIn('503', self.cuenta.ultimo_error)
-        self.assertFalse(OutboxEvento.objects.exists())
+        self.assertFalse(EventoOutbox.objects.exists())
 
     def test_5xx_repetido_duplica_la_espera(self):  # CA2
         CuentaBroker.objects.filter(pk=self.cuenta.pk).update(intentos=4)
@@ -84,7 +84,7 @@ class ProcesarPendientesTests(TestCase):
         self.cuenta.refresh_from_db()
         self.assertEqual(self.cuenta.estado, CuentaBroker.Estado.RECHAZADA)
         self.assertEqual(self.cuenta.ultimo_error, 'identity.tax_id no es válido')
-        self.assertFalse(OutboxEvento.objects.exists())
+        self.assertFalse(EventoOutbox.objects.exists())
 
         CuentaBroker.objects.filter(pk=self.cuenta.pk).update(proximo_intento_en=timezone.now())
         procesar_pendientes(broker)
@@ -112,7 +112,7 @@ class ProcesarPendientesTests(TestCase):
         self.cuenta.refresh_from_db()
         self.assertEqual(self.cuenta.estado, CuentaBroker.Estado.RECHAZADA)
         self.assertIsNone(self.cuenta.alpaca_account_id)
-        self.assertFalse(OutboxEvento.objects.exists())
+        self.assertFalse(EventoOutbox.objects.exists())
 
 
 class BackoffTests(TestCase):

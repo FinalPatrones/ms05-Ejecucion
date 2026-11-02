@@ -1,7 +1,21 @@
-"""Consume los eventos de ms05 desde RabbitMQ (/critico).
+"""Consumidor de eventos de inf02 con inbox idempotente (S3-03, HU-08).
 
-Al recibir UsuarioRegistrado: inbox + cuenta PENDIENTE + commit + ack.
-No llama a Alpaca; de eso se encarga `trabajador_cuentas`.
+Consume la cola ``ms05.eventos`` (vhost ``/critico``). Por cada
+``UsuarioRegistrado``, dentro de una transacción:
+
+1. ``INSERT`` en la tabla ``inbox``. Si el ``event_id`` ya estaba, el evento ya
+   se procesó: ``ack`` y se ignora (entrega "al menos una vez" de RabbitMQ).
+2. Registra la cuenta del usuario como ``PENDIENTE``. No llama a Alpaca; de eso
+   se encarga ``trabajador_cuentas``, así una caída del broker no bloquea la cola.
+3. ``commit``.
+4. ``ack`` a RabbitMQ DESPUÉS del commit, nunca antes.
+
+Errores:
+- Transitorio (p. ej. la base no responde): ``nack`` con reencolado.
+- Permanente (mensaje mal formado): ``nack`` sin reencolar -> va a la DLQ.
+
+La topología (exchange, cola, bindings, DLQ) la crea inf05; aquí se usa en modo
+pasivo. El consumidor corre como proceso aparte del servidor web (ver inf04).
 """
 
 import logging
@@ -29,19 +43,19 @@ def procesar_mensaje(canal, metodo, propiedades, cuerpo):
     try:
         sobre = leer_sobre(cuerpo)
     except SobreInvalido as exc:
-        log.error('Mensaje descartado, sobre inválido: %s', exc)
+        log.error('Mensaje descartado, sobre inválido (va a la DLQ): %s', exc)
         canal.basic_nack(delivery_tag=metodo.delivery_tag, requeue=False)
         return
 
     if sobre['tipo'] != USUARIO_REGISTRADO:
-        log.info('Evento %s ignorado (tipo %s)', sobre['eventId'], sobre['tipo'])
+        log.info('Evento %s sin manejador (tipo %s); se ignora', sobre['eventId'], sobre['tipo'])
         canal.basic_ack(delivery_tag=metodo.delivery_tag)
         return
 
     try:
         registrar_usuario(sobre)
     except SobreInvalido as exc:
-        log.error('Evento %s descartado: %s', sobre['eventId'], exc)
+        log.error('Evento %s descartado (va a la DLQ): %s', sobre['eventId'], exc)
         canal.basic_nack(delivery_tag=metodo.delivery_tag, requeue=False)
         return
     except Exception:
@@ -51,6 +65,7 @@ def procesar_mensaje(canal, metodo, propiedades, cuerpo):
         canal.basic_nack(delivery_tag=metodo.delivery_tag, requeue=True)
         return
 
+    # ack DESPUÉS del commit (el commit ocurrió dentro de registrar_usuario).
     canal.basic_ack(delivery_tag=metodo.delivery_tag)
 
 
@@ -59,7 +74,7 @@ def _detener(signum, frame):
 
 
 class Command(BaseCommand):
-    help = 'Consume UsuarioRegistrado de RabbitMQ y registra la cuenta del broker como PENDIENTE.'
+    help = 'Consume los eventos de inf02 (cola ms05.eventos) con inbox idempotente.'
 
     def handle(self, *args, **opciones):
         signal.signal(signal.SIGTERM, _detener)
@@ -68,10 +83,9 @@ class Command(BaseCommand):
             try:
                 conexion = rabbit.conectar()
                 canal = conexion.channel()
-                rabbit.declarar_cola_ms05(canal)
-                canal.basic_qos(prefetch_count=1)
-                canal.basic_consume(queue=settings.RABBITMQ_COLA_MS05, on_message_callback=procesar_mensaje)
-                log.info('Escuchando la cola %s', settings.RABBITMQ_COLA_MS05)
+                canal.basic_qos(prefetch_count=settings.RABBITMQ_PREFETCH)
+                canal.basic_consume(queue=settings.RABBITMQ_COLA, on_message_callback=procesar_mensaje)
+                log.info('Escuchando la cola %s', settings.RABBITMQ_COLA)
                 canal.start_consuming()
             except KeyboardInterrupt:
                 log.info('Deteniendo el consumidor')

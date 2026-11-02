@@ -9,7 +9,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from ..mensajeria.sobre import SobreInvalido, crear_sobre
-from ..models import CuentaBroker, InboxEvento, OutboxEvento
+from ..models import CuentaBroker, EventoInbox, EventoOutbox
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ def registrar_usuario(sobre):
         raise SobreInvalido('datos.usuarioId ausente o no es un UUID') from exc
 
     with transaction.atomic():
-        _, nuevo = InboxEvento.objects.get_or_create(event_id=sobre['eventId'], defaults={'tipo': sobre['tipo']})
+        _, nuevo = EventoInbox.objects.get_or_create(event_id=sobre['eventId'], defaults={'tipo': sobre['tipo']})
         if not nuevo:
             log.info('Evento %s duplicado; se ignora', sobre['eventId'])
             return False
@@ -93,7 +93,7 @@ def _procesar_cuenta(cuenta, broker):
                     'alpacaAccountId': str(cuenta.alpaca_account_id),
                     'estadoBroker': cuenta.estado_alpaca,
                 })
-                OutboxEvento.objects.create(id=sobre['eventId'], tipo=CUENTA_BROKER_CREADA, payload=sobre)
+                EventoOutbox.objects.create(event_id=sobre['eventId'], tipo=CUENTA_BROKER_CREADA, payload=sobre)
         except IntegrityError:
             # La cuenta del broker ya está asociada a otro usuario (p. ej. mismo correo).
             cuenta.refresh_from_db()
@@ -122,24 +122,3 @@ def _procesar_cuenta(cuenta, broker):
         log.warning('Usuario %s: fallo temporal (%s); intento %s, se reintenta en %ss',
                     cuenta.usuario_id, cuenta.ultimo_error, cuenta.intentos, espera)
 
-
-def publicar_outbox(publicar, lote=50):
-    """Publica los eventos pendientes del outbox, en orden de creación.
-
-    `publicar(tipo, sobre, message_id)` debe lanzar una excepción si el broker de
-    mensajes no confirma la entrega. Ante un error se deja el evento sin marcar y
-    se relanza la excepción (normalmente la conexión se perdió).
-    Devuelve cuántos se publicaron.
-    """
-    pendientes = list(OutboxEvento.objects.filter(publicado_en__isnull=True).order_by('creado_en')[:lote])
-    publicados = 0
-    for evento in pendientes:
-        try:
-            publicar(evento.tipo, evento.payload, str(evento.id))
-        except Exception:
-            OutboxEvento.objects.filter(pk=evento.pk).update(intentos_publicacion=evento.intentos_publicacion + 1)
-            log.exception('No se pudo publicar %s %s', evento.tipo, evento.id)
-            raise
-        OutboxEvento.objects.filter(pk=evento.pk).update(publicado_en=timezone.now())
-        publicados += 1
-    return publicados

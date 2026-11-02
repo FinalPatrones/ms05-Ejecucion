@@ -1,0 +1,372 @@
+openapi: 3.0.3
+
+info:
+  title: ms05 · Ejecución
+  version: 1.0.0
+  license:
+    name: Uso académico — Universidad Distrital
+    url: https://www.udistrital.edu.co
+  description: |
+    Microservicio de ejecución (ms05)[cite: 10, 25]. Es la única pieza del sistema 
+    que se comunica con el bróker (Alpaca Broker API, ext01)[cite: 25, 26, 43]. 
+    Se encarga de crear las cuentas de los usuarios finales en el bróker, enviar 
+    y cancelar órdenes utilizando el identificador interno para garantizar idempotencia, 
+    y consumir el flujo de eventos para traducir los estados externos al modelo interno[cite: 25].
+
+    **Convenciones**
+
+    - Las rutas `/interno/*` solo existen en la red interna `backend`[cite: 10].
+    - Las rutas `/admin/*` requieren un JWT de ms01 con rol **administrador**.
+    - Los errores usan `application/problem+json` (RFC 7807).
+
+servers:
+  - url: /
+    description: Red interna (backend). Endpoints internos y de administración.
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Interno
+    description: Endpoints de uso exclusivo entre microservicios (orquestación de órdenes y cuentas).
+  - name: Administración
+    description: Monitoreo y conciliación manual del bróker. Requiere rol administrador.
+  - name: Salud
+    description: Disponibilidad del servicio. Sin autenticación.
+
+paths:
+  /interno/ordenes/{id}/estado-externo:
+    get:
+      tags: [Interno]
+      summary: Estado de la orden en el bróker
+      operationId: obtenerEstadoExternoOrden
+      description: |
+        Consulta el estado actual de una orden directamente en el bróker (ext01). 
+        Utilizado principalmente por ms04 antes de procesar una cancelación[cite: 25].
+      parameters:
+        - $ref: '#/components/parameters/OrdenId'
+      responses:
+        '200':
+          description: Estado de la orden en el bróker.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstadoExternoOrden'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /interno/ordenes/{id}/cancelar:
+    post:
+      tags: [Interno]
+      summary: Solicitar cancelación en el bróker
+      operationId: cancelarOrdenBroker
+      description: |
+        Envía la solicitud de cancelación de una orden directamente al bróker (ext01)[cite: 25].
+      parameters:
+        - $ref: '#/components/parameters/OrdenId'
+      responses:
+        '200':
+          description: Solicitud de cancelación procesada por el bróker.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstadoExternoOrden'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /interno/cuentas/{usuarioId}:
+    get:
+      tags: [Interno]
+      summary: Consultar cuenta del usuario en el bróker
+      operationId: obtenerCuentaBroker
+      description: |
+        Devuelve el mapeo y estado de la cuenta asociada al usuario en el bróker (ext01)[cite: 25, 26].
+      parameters:
+        - name: usuarioId
+          in: path
+          required: true
+          description: Identificador interno del usuario.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Datos de la cuenta en el bróker.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CuentaBroker'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/conciliacion:
+    post:
+      tags: [Administración]
+      summary: Disparar conciliación manual
+      operationId: dispararConciliacion
+      description: |
+        Ejecuta de forma manual el proceso de conciliación entre las órdenes abiertas 
+        registradas internamente y el estado reportado por el bróker (ext01). 
+        Requiere JWT con rol administrador[cite: 25].
+      responses:
+        '200':
+          description: Proceso de conciliación ejecutado exitosamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoConciliacion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/broker/estado:
+    get:
+      tags: [Administración]
+      summary: Salud de la conexión con el bróker
+      operationId: obtenerSaludBroker
+      description: |
+        Verifica la conectividad y disponibilidad de la API del bróker externo (ext01). 
+        Requiere JWT con rol administrador[cite: 25, 26].
+      responses:
+        '200':
+          description: Bróker operativo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaludBroker'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /salud:
+    get:
+      tags: [Salud]
+      summary: Estado del servicio ms05
+      operationId: obtenerSalud
+      description: Health check interno del microservicio. Sin autenticación.
+      security: []
+      responses:
+        '200':
+          description: El servicio responde correctamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salud'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT emitido por ms01. Para /admin/* requiere rol administrador.
+
+  parameters:
+    OrdenId:
+      name: id
+      in: path
+      required: true
+      description: Identificador interno de la orden.
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: Solicitud incorrecta o rechazada por el bróker.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Falta el JWT o no es válido.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: El JWT es válido pero no tiene el rol administrador.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: La orden o la cuenta de usuario no existe en el registro de ejecución.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    BadGateway:
+      description: Error de comunicación o respuesta inválida por parte del bróker externo (ext01).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ServiceUnavailable:
+      description: El bróker o el microservicio no se encuentran disponibles.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    InternalError:
+      description: Error inesperado del servicio.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  schemas:
+    EstadoExternoOrden:
+      type: object
+      required: [ordenId, idExterno, estadoBroker, actualizado]
+      properties:
+        ordenId:
+          type: string
+          format: uuid
+          example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'
+        idExterno:
+          type: string
+          description: Identificador asignado por la API del bróker (Alpaca).
+          example: 'alpaca-ord-987654321'
+        estadoBroker:
+          type: string
+          enum: [accepted, pending_new, new, filled, partially_filled, canceled, rejected, expired]
+          example: 'new'
+        precioEjecucion:
+          type: number
+          nullable: true
+          example: 175.50
+        cantidadEjecutada:
+          type: number
+          nullable: true
+          example: 10
+        actualizado:
+          type: string
+          format: date-time
+          example: '2026-10-30T14:20:00Z'
+
+    CuentaBroker:
+      type: object
+      required: [usuarioId, cuentaIdExterno, estado, creado]
+      properties:
+        usuarioId:
+          type: string
+          format: uuid
+        cuentaIdExterno:
+          type: string
+          description: ID de cuenta generado en Alpaca Broker API[cite: 25, 26].
+          example: 'acc-alpaca-12345'
+        estado:
+          type: string
+          enum: [ACTIVE, SUBMITTED, REJECTED, ACTION_REQUIRED]
+          example: 'ACTIVE'
+        creado:
+          type: string
+          format: date-time
+          example: '2026-01-15T10:00:00Z'
+
+    ResultadoConciliacion:
+      type: object
+      required: [ejecutadoEn, ordenesRevisadas, discrepanciasEncontradas, corregidas]
+      properties:
+        ejecutadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-30T15:00:00Z'
+        ordenesRevisadas:
+          type: integer
+          example: 45
+        discrepanciasEncontradas:
+          type: integer
+          example: 0
+        corregidas:
+          type: integer
+          example: 0
+
+    SaludBroker:
+      type: object
+      required: [broker, conectado, latenciaMs]
+      properties:
+        broker:
+          type: string
+          example: Alpaca Broker API (Sandbox)[cite: 26]
+        conectado:
+          type: boolean
+          example: true
+        latenciaMs:
+          type: integer
+          example: 120
+
+    Salud:
+      type: object
+      required: [servicio, estado]
+      properties:
+        servicio:
+          type: string
+          example: ms05
+        estado:
+          type: string
+          enum: [ok, degradado]
+          example: ok
+        version:
+          type: string
+          example: 1.0.0
+        dependencias:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [ok, degradado, caido]
+          example:
+            db01: ok
+            ext01: ok
+
+    Problem:
+      type: object
+      description: Error en formato RFC 7807.
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://accionesud.example/errores/broker
+        title:
+          type: string
+          example: Error de comunicación con el bróker
+        status:
+          type: integer
+          example: 502
+        detail:
+          type: string
+          example: El servicio de Alpaca no respondió en el tiempo esperado.
+        instance:
+          type: string
+          example: /interno/ordenes/a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11/cancelar

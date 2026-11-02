@@ -5,8 +5,8 @@ from django.test import TestCase
 
 from ejecucion.management.commands.consumir_eventos import procesar_mensaje
 from ejecucion.mensajeria.sobre import crear_sobre, serializar
-from ejecucion.models import CuentaBroker, OutboxEvento
-from ejecucion.servicios.cuentas import publicar_outbox
+from ejecucion.management.commands.publicar_outbox import Command as PublicarOutbox
+from ejecucion.models import CuentaBroker, EventoOutbox
 
 from .datos import sobre_usuario_registrado
 
@@ -66,29 +66,33 @@ class ConsumidorTests(TestCase):
 class PublicarOutboxTests(TestCase):
     def _crear_evento(self):
         sobre = crear_sobre('CuentaBrokerCreada', {'usuarioId': 'x'})
-        return OutboxEvento.objects.create(id=sobre['eventId'], tipo='CuentaBrokerCreada', payload=sobre)
+        return EventoOutbox.objects.create(event_id=sobre['eventId'], tipo='CuentaBrokerCreada', payload=sobre)
 
     def test_publica_y_marca(self):
         evento = self._crear_evento()
-        publicar = mock.Mock()
+        canal = mock.Mock()
 
-        self.assertEqual(publicar_outbox(publicar), 1)
+        self.assertEqual(PublicarOutbox()._publicar_lote(canal), 1)
 
-        publicar.assert_called_once_with('CuentaBrokerCreada', evento.payload, str(evento.id))
+        canal.basic_publish.assert_called_once()
+        llamada = canal.basic_publish.call_args.kwargs
+        self.assertEqual(llamada['routing_key'], 'CuentaBrokerCreada')
+        self.assertEqual(llamada['properties'].message_id, str(evento.event_id))
+        self.assertEqual(json.loads(llamada['body']), evento.payload)
         evento.refresh_from_db()
         self.assertIsNotNone(evento.publicado_en)
-        self.assertEqual(publicar_outbox(publicar), 0)  # no se publica dos veces
+        self.assertEqual(PublicarOutbox()._publicar_lote(canal), 0)  # no se publica dos veces
 
     def test_error_no_marca_como_publicado(self):
         evento = self._crear_evento()
-        publicar = mock.Mock(side_effect=ConnectionError('rabbit caído'))
+        canal = mock.Mock()
+        canal.basic_publish.side_effect = ConnectionError('rabbit caído')
 
-        with self.assertLogs('ejecucion.servicios.cuentas', 'ERROR'), self.assertRaises(ConnectionError):
-            publicar_outbox(publicar)
+        with self.assertRaises(ConnectionError):
+            PublicarOutbox()._publicar_lote(canal)
 
         evento.refresh_from_db()
         self.assertIsNone(evento.publicado_en)
-        self.assertEqual(evento.intentos_publicacion, 1)
 
     def test_payload_es_json_serializable(self):
         evento = self._crear_evento()
