@@ -301,6 +301,12 @@ class AlpacaBrokerOrdenes(AlpacaBrokerCuentas):
             return ResultadoOperacion.ok(orden=_orden_de(r.json()))
         return ResultadoOperacion.reintentar(f'consulta de la orden respondió {r.status_code}')
 
+    def estado_cuenta(self, account_id):
+        r, error = self._llamar('GET', f'/v1/accounts/{account_id}')
+        if error or not r.is_success:
+            return None
+        return str(r.json().get('status') or '') or None
+
     def transferir(self, account_id, direccion, monto):
         relacion, error = self._relacion_ach(account_id)
         if error:

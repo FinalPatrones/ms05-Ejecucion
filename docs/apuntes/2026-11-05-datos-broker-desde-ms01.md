@@ -1,0 +1,24 @@
+# 2026-11-05 · Las cuentas de Alpaca nunca se creaban: datos desde ms01
+
+## Hallazgo
+`UsuarioRegistrado` de ms01 solo trae `usuarioId`, `correo`, `nombre`, `apellido`, `telefono` y
+`roles`. La identidad, la dirección, las declaraciones y los acuerdos (datos sensibles) no viajan
+por el bus: ms01 los expone en `GET /interno/usuarios/{id}/datos-broker` (acordado el 27-oct).
+ms05 los esperaba dentro del evento, así que **toda cuenta quedaba RECHAZADA** con "falta el dato
+obligatorio" y ninguna orden podía enviarse (el sandbox tenía 0 cuentas). Además, los
+`UsuarioRegistrado` de antes del sobre plano se fueron a la DLQ y esos usuarios ni siquiera
+tienen fila en `cuenta_broker`.
+
+## Corrección
+- `identidad/ms01.py`: pide los datos a ms01 y los traduce al formato interno (origen de fondos →
+  `funding_source`, `CLIENTE_ALPACA` → `customer_agreement`, documento con `NOT_SPECIFIED`).
+- La creación de la cuenta los pide cuando faltan; si ms01 no responde o no los tiene, reintenta
+  con espera.
+- Un usuario sin fila en `cuenta_broker` que envía una orden o deposita queda con su cuenta
+  PENDIENTE (se crea con los datos de ms01).
+- La orden espera (hasta `ORDENES_ESPERA_CUENTA_SEGUNDOS`, 15 min) a que la cuenta exista y
+  Alpaca la pase a ACTIVE (`GET /v1/accounts/{id}`), sin gastar intentos de envío.
+- Migración 0004: vuelve a PENDIENTE las cuentas rechazadas por falta de datos.
+
+## Verificación
+`make calidad`: 69 pruebas, cobertura 84 %, Ruff y Pylint 10/10.
