@@ -8,7 +8,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from ..mensajeria.sobre import SobreInvalido, crear_sobre
+from ..mensajeria.sobre import SobreInvalido, crear_sobre, datos_de
 from ..models import CuentaBroker, EventoInbox, EventoOutbox
 
 log = logging.getLogger(__name__)
@@ -23,7 +23,7 @@ def registrar_usuario(sobre):
     No llama al broker; así una caída de Alpaca no bloquea la cola.
     Devuelve False si el evento ya se había procesado (duplicado).
     """
-    datos = sobre['datos']
+    datos = datos_de(sobre)
     try:
         usuario_id = uuid.UUID(str(datos.get('usuarioId')))
     except ValueError as exc:
@@ -88,10 +88,12 @@ def _procesar_cuenta(cuenta, broker):
         try:
             with transaction.atomic():
                 cuenta.save()
+                # Campos de E15 (contratos de eventos): ms01 lee cuentaExternaId y estado.
                 sobre = crear_sobre(CUENTA_BROKER_CREADA, {
                     'usuarioId': str(cuenta.usuario_id),
-                    'alpacaAccountId': str(cuenta.alpaca_account_id),
-                    'estadoBroker': cuenta.estado_alpaca,
+                    'cuentaExternaId': str(cuenta.alpaca_account_id),
+                    'estado': cuenta.estado_alpaca or 'SUBMITTED',
+                    'motivo': None,
                 })
                 EventoOutbox.objects.create(event_id=sobre['eventId'], tipo=CUENTA_BROKER_CREADA, payload=sobre)
         except IntegrityError:
@@ -121,4 +123,3 @@ def _procesar_cuenta(cuenta, broker):
         cuenta.save()
         log.warning('Usuario %s: fallo temporal (%s); intento %s, se reintenta en %ss',
                     cuenta.usuario_id, cuenta.ultimo_error, cuenta.intentos, espera)
-

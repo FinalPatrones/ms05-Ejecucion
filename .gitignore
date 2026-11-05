@@ -6,3 +6,8 @@ db.sqlite3
 .env
 /staticfiles/
 /media/
+
+# Borradores de PR (no se versionan)
+docs/pr/
+.coverage
+htmlcov/

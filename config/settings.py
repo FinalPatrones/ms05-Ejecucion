@@ -140,15 +140,17 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # formada. En local, sin esa variable, se arma desde sus partes. El esquema es
 # configurable (RABBITMQ_SCHEME): amqps cuando inf02 exponga TLS; por defecto
 # amqp, porque el trafico va por la red interna acciones-ud-datos.
-RABBITMQ_URL = os.environ.get('RABBITMQ_URL_CRITICO') or (
-    '{scheme}://{user}:{password}@{host}:{port}/%2F{vhost}'.format(
-        scheme=os.environ.get('RABBITMQ_SCHEME', 'amqp'),
-        user=os.environ.get('RABBITMQ_USER', 'ms05'),
-        password=os.environ.get('RABBITMQ_PASSWORD', ''),
-        host=os.environ.get('RABBITMQ_HOST', 'localhost'),
-        port=os.environ.get('RABBITMQ_PORT', '5672'),
-        vhost=os.environ.get('RABBITMQ_VHOST', 'critico'),
+_rabbit = {
+    clave: os.environ.get(variable, defecto)
+    for clave, variable, defecto in (
+        ('esquema', 'RABBITMQ_SCHEME', 'amqp'), ('usuario', 'RABBITMQ_USER', 'ms05'),
+        ('clave', 'RABBITMQ_PASSWORD', ''), ('host', 'RABBITMQ_HOST', 'localhost'),
+        ('puerto', 'RABBITMQ_PORT', '5672'), ('vhost', 'RABBITMQ_VHOST', 'critico'),
     )
+}
+RABBITMQ_URL = os.environ.get('RABBITMQ_URL_CRITICO') or (
+    f"{_rabbit['esquema']}://{_rabbit['usuario']}:{_rabbit['clave']}@{_rabbit['host']}:{_rabbit['puerto']}"
+    f"/%2F{_rabbit['vhost']}"
 )
 # Exchange y cola definidos por inf05 (rol bases_datos). El servicio los usa en
 # modo pasivo: no los declara ni los crea.
@@ -160,7 +162,7 @@ RABBITMQ_PREFETCH = int(os.environ.get('RABBITMQ_PREFETCH', '10'))
 # Alpaca Broker API (ext01, sandbox). Autenticación OAuth2 client credentials.
 
 ALPACA_BASE_URL = os.environ.get('ALPACA_BASE_URL', 'https://broker-api.sandbox.alpaca.markets')
-ALPACA_TOKEN_URL = os.environ.get('ALPACA_TOKEN_URL', '')
+ALPACA_TOKEN_URL = os.environ.get('ALPACA_TOKEN_URL') or 'https://authx.sandbox.alpaca.markets/v1/oauth2/token'
 ALPACA_CLIENT_ID = os.environ.get('ALPACA_CLIENT_ID', '')
 ALPACA_CLIENT_SECRET = os.environ.get('ALPACA_CLIENT_SECRET', '')
 ALPACA_TIMEOUT_SEGUNDOS = float(os.environ.get('ALPACA_TIMEOUT_SEGUNDOS', '10'))
@@ -170,6 +172,14 @@ BROKER_CUENTAS_BACKEND = os.environ.get('BROKER_CUENTAS_BACKEND', 'alpaca')
 
 # Backoff exponencial de la creación de cuentas: 2^intentos segundos, con tope.
 BACKOFF_TOPE_SEGUNDOS = int(os.environ.get('BACKOFF_TOPE_SEGUNDOS', '3600'))
+
+# Órdenes (S4-07): intentos de envío antes de dar la orden por FALLIDA y espera
+# máxima por la cuenta del usuario en el broker (si aún está pendiente).
+ORDENES_INTENTOS_MAXIMOS = int(os.environ.get('ORDENES_INTENTOS_MAXIMOS', '5'))
+# Cuenta bancaria ficticia del sandbox para los depósitos y retiros (ACH simulado).
+ALPACA_ACH_TITULAR = os.environ.get('ALPACA_ACH_TITULAR', 'Acciones UD Sandbox')
+ALPACA_ACH_CUENTA = os.environ.get('ALPACA_ACH_CUENTA', '32131231abc')
+ALPACA_ACH_RUTA = os.environ.get('ALPACA_ACH_RUTA', '121000358')
 
 
 LOGGING = {

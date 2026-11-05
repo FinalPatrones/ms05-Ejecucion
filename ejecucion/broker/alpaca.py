@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
 
-from .puertos import ResultadoCreacion
+from .puertos import OrdenBroker, ResultadoCreacion, ResultadoOperacion
 
 log = logging.getLogger(__name__)
 
@@ -225,3 +225,116 @@ class AlpacaBrokerCuentas:
             log.info('Cuenta existente en Alpaca adoptada tras 409')
             return ResultadoCreacion.ok(cuenta['id'], cuenta.get('status', ''))
         return ResultadoCreacion.rechazado(_motivo_de(respuesta_409))
+
+
+ESTADOS_RECHAZO_ENVIO = (400, 403, 404, 422)
+
+
+def _orden_de(cuerpo):
+    return OrdenBroker(
+        order_id=str(cuerpo['id']),
+        estado=str(cuerpo.get('status', '')),
+        cantidad_ejecutada=str(cuerpo.get('filled_qty') or '0'),
+        precio_promedio=str(cuerpo['filled_avg_price']) if cuerpo.get('filled_avg_price') else None,
+        actualizada_en=cuerpo.get('filled_at') or cuerpo.get('updated_at'),
+    )
+
+
+def cuerpo_orden(orden):
+    """Traduce la orden interna (OrdenLista) al cuerpo de POST /v1/trading/accounts/{id}/orders."""
+    cuerpo = {
+        'symbol': orden['ticker'],
+        'qty': str(orden['cantidad']),
+        'side': 'buy' if orden['lado'] == 'COMPRA' else 'sell',
+        'type': 'limit' if orden['tipoOrden'] == 'LIMIT' else 'market',
+        'time_in_force': 'day',
+        'client_order_id': str(orden['ordenId']),
+    }
+    if cuerpo['type'] == 'limit':
+        cuerpo['limit_price'] = str(orden['precioLimite'])
+    return cuerpo
+
+
+class AlpacaBrokerOrdenes(AlpacaBrokerCuentas):
+    """Órdenes y transferencias en la Broker API con la misma sesión OAuth2."""
+
+    def _llamar(self, metodo, ruta, **kwargs):
+        """Petición que nunca lanza: los errores de red y de token vuelven como REINTENTAR."""
+        try:
+            return self._peticion(metodo, ruta, **kwargs), None
+        except ErrorAutenticacion as exc:
+            return None, ResultadoOperacion.reintentar(f'autenticación con el broker: {exc}')
+        except httpx.HTTPError as exc:
+            return None, ResultadoOperacion.reintentar(f'error de red con el broker ({type(exc).__name__})')
+
+    def enviar_orden(self, account_id, orden):
+        cuerpo = cuerpo_orden(orden)
+        r, error = self._llamar('POST', f'/v1/trading/accounts/{account_id}/orders', json=cuerpo)
+        if error:
+            return error
+        log.info('Alpaca POST orders respondió %s', r.status_code)
+        if r.is_success:
+            return ResultadoOperacion.ok(orden=_orden_de(r.json()))
+        if r.status_code in (409, 422) and 'client_order_id' in r.text:
+            # Un intento anterior ya la creó: se adopta la existente.
+            return self._por_client_order_id(account_id, cuerpo['client_order_id'], r)
+        if r.status_code == 429 or r.status_code >= 500:
+            return ResultadoOperacion.reintentar(f'el broker respondió {r.status_code}')
+        if r.status_code in ESTADOS_RECHAZO_ENVIO:
+            return ResultadoOperacion.rechazado(_motivo_de(r), codigo=str(r.status_code))
+        return ResultadoOperacion.reintentar(f'el broker respondió {r.status_code}')
+
+    def _por_client_order_id(self, account_id, client_order_id, original):
+        r, error = self._llamar('GET', f'/v1/trading/accounts/{account_id}/orders:by_client_order_id',
+                                params={'client_order_id': client_order_id})
+        if error:
+            return error
+        if r.is_success:
+            return ResultadoOperacion.ok(orden=_orden_de(r.json()))
+        return ResultadoOperacion.rechazado(_motivo_de(original), codigo=str(original.status_code))
+
+    def consultar_orden(self, account_id, order_id):
+        r, error = self._llamar('GET', f'/v1/trading/accounts/{account_id}/orders/{order_id}')
+        if error:
+            return error
+        if r.is_success:
+            return ResultadoOperacion.ok(orden=_orden_de(r.json()))
+        return ResultadoOperacion.reintentar(f'consulta de la orden respondió {r.status_code}')
+
+    def transferir(self, account_id, direccion, monto):
+        relacion, error = self._relacion_ach(account_id)
+        if error:
+            return error
+        r, error = self._llamar('POST', f'/v1/accounts/{account_id}/transfers', json={
+            'transfer_type': 'ach', 'relationship_id': relacion, 'amount': str(monto), 'direction': direccion,
+        })
+        if error:
+            return error
+        log.info('Alpaca POST transfers (%s) respondió %s', direccion, r.status_code)
+        if r.is_success:
+            return ResultadoOperacion.ok(referencia=str(r.json().get('id', '')))
+        if r.status_code == 429 or r.status_code >= 500:
+            return ResultadoOperacion.reintentar(f'el broker respondió {r.status_code}')
+        return ResultadoOperacion.rechazado(_motivo_de(r), codigo=str(r.status_code))
+
+    def _relacion_ach(self, account_id):
+        """La relación ACH de la cuenta; si no existe, la crea con la cuenta bancaria ficticia del sandbox."""
+        r, error = self._llamar('GET', f'/v1/accounts/{account_id}/ach_relationships')
+        if error:
+            return None, error
+        if r.is_success:
+            activas = [a for a in (r.json() or []) if a.get('status') not in ('CANCELED', 'CANCEL_REQUESTED')]
+            if activas:
+                return str(activas[0]['id']), None
+        r, error = self._llamar('POST', f'/v1/accounts/{account_id}/ach_relationships', json={
+            'account_owner_name': settings.ALPACA_ACH_TITULAR,
+            'bank_account_type': 'CHECKING',
+            'bank_account_number': settings.ALPACA_ACH_CUENTA,
+            'bank_routing_number': settings.ALPACA_ACH_RUTA,
+            'nickname': 'Acciones UD',
+        })
+        if error:
+            return None, error
+        if r.is_success:
+            return str(r.json()['id']), None
+        return None, ResultadoOperacion.reintentar(f'relación ACH respondió {r.status_code}: {_motivo_de(r)}')

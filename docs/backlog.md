@@ -1,0 +1,28 @@
+# Backlog — ms05 Ejecución
+
+Tareas propias de este repositorio. Las globales y de interoperabilidad están en `ProyectoFinal/backlog.md`.
+
+Estados: `[ ]` pendiente · `[~]` en curso · `[x]` hecho (con fecha).
+
+## Hecho
+
+- [x] 16-oct · Esqueleto de Django 6.1.2, README, contratos iniciales, Dockerfile, salud y despliegue automático en la VPS.
+- [x] 26-oct · Apunte de datos mínimos para la cuenta en Alpaca (`docs/apuntes/2026-10-26-datos-minimos-alpaca.md`).
+
+## Pendiente
+
+- [ ] Ruff + Pylint, `Makefile` (`make calidad`, `make integracion`) y `.github/workflows/calidad.yml` (primer contacto, §9 de las reglas).
+- [ ] Confirmar en el sandbox los campos y formatos de `POST /v1/accounts` (países alfa-3, `funding_source`, `tax_id_type` de una cédula colombiana, `documents`).
+- [ ] Credenciales de la Broker API (OAuth2 *client credentials*) desde Infisical `/ms05` — depende de S2-15.
+- [ ] Creación de la cuenta al consumir `UsuarioRegistrado` (inbox), con datos de `GET /interno/usuarios/{id}/datos-broker` de ms01, reintentos con backoff y `CuentaBrokerCreada` por outbox — S3-06.
+- [ ] Reabrir las cuentas RECHAZADAS al consumir `DatosIdentificacionActualizados` (evento propuesto, falta aprobarlo).
+- [ ] `GET /interno/cuentas/{usuarioId}` con el estado y los campos rechazados.
+
+## 2026-11-05 · S4-07 (rama `feat/ms05/ejecucion/ordenes-alpaca-fondeo`)
+
+- [x] Sobre plano del contrato común (lee también el anidado).
+- [x] `OrdenLista` → orden MARKET/LIMIT en Alpaca, seguimiento con ejecución parcial y `OrdenRechazada`.
+- [x] `FondosDepositados`/`FondosRetirados` → transferencia ACH en el sandbox.
+- [x] Comando `trabajador` (cuentas, órdenes, transferencias y outbox).
+- [x] `make calidad`: compileall, Ruff, Pylint, 62 pruebas, cobertura 83 %.
+- [ ] Flujo SSE `trade_updates`, conciliación y cancelación en el broker (S5).
