@@ -176,6 +176,12 @@ BACKOFF_TOPE_SEGUNDOS = int(os.environ.get('BACKOFF_TOPE_SEGUNDOS', '3600'))
 # Órdenes (S4-07): intentos de envío antes de dar la orden por FALLIDA y espera
 # máxima por la cuenta del usuario en el broker (si aún está pendiente).
 ORDENES_INTENTOS_MAXIMOS = int(os.environ.get('ORDENES_INTENTOS_MAXIMOS', '5'))
+# Cuánto espera una orden a que la cuenta del usuario exista y Alpaca la active (SUBMITTED → ACTIVE).
+ORDENES_ESPERA_CUENTA_SEGUNDOS = int(os.environ.get('ORDENES_ESPERA_CUENTA_SEGUNDOS', '900'))
+
+# ms01: datos del usuario para abrir la cuenta (GET /interno/usuarios/{id}/datos-broker).
+MS01_URL = os.environ.get('MS01_URL', 'http://ms01:8080')
+MS01_TIMEOUT_SEGUNDOS = float(os.environ.get('MS01_TIMEOUT_SEGUNDOS', '5'))
 # Cuenta bancaria ficticia del sandbox para los depósitos y retiros (ACH simulado).
 ALPACA_ACH_TITULAR = os.environ.get('ALPACA_ACH_TITULAR', 'Acciones UD Sandbox')
 ALPACA_ACH_CUENTA = os.environ.get('ALPACA_ACH_CUENTA', '32131231abc')

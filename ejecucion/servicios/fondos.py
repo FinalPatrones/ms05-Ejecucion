@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from ..mensajeria.sobre import SobreInvalido, datos_de
 from ..models import CuentaBroker, EventoInbox, Transferencia
-from .cuentas import calcular_backoff
+from .cuentas import asegurar_cuenta, calcular_backoff
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +42,7 @@ def registrar_fondos(sobre):
             return False
         Transferencia.objects.get_or_create(movimiento_id=movimiento, defaults={
             'usuario_id': usuario, 'direccion': direccion, 'monto': monto})
+        asegurar_cuenta(usuario)
     log.info('Transferencia %s de USD %s registrada para el usuario %s', direccion, monto, usuario)
     return True
 

@@ -24,7 +24,7 @@ from django.utils import timezone
 
 from ..mensajeria.sobre import SobreInvalido, crear_sobre, datos_de
 from ..models import CuentaBroker, EventoInbox, EventoOutbox, OrdenExterna
-from .cuentas import calcular_backoff
+from .cuentas import asegurar_cuenta, calcular_backoff
 
 log = logging.getLogger(__name__)
 
@@ -150,13 +150,37 @@ def _reintentar(orden, motivo):
     log.warning('Orden %s: intento %s fallido (%s)', orden.orden_id, orden.intentos, motivo)
 
 
+def _esperar_cuenta(orden, motivo):
+    """La cuenta aún no existe o Alpaca no la activó: la orden espera sin gastar intentos."""
+    if timezone.now() - orden.creado_en > timedelta(seconds=settings.ORDENES_ESPERA_CUENTA_SEGUNDOS):
+        _rechazar(orden, 'ENVIO', f'La cuenta en el broker no quedó lista a tiempo: {motivo}')
+        return
+    orden.ultimo_error = motivo[:500]
+    orden.proximo_intento_en = timezone.now() + timedelta(seconds=10)
+    orden.save()
+
+
+def _cuenta_lista(cuenta, broker):
+    """True si Alpaca ya activó la cuenta (consulta su estado si todavía no lo estaba)."""
+    if cuenta.estado_alpaca == 'ACTIVE':
+        return True
+    estado = broker.estado_cuenta(str(cuenta.alpaca_account_id))
+    if estado and estado != cuenta.estado_alpaca:
+        cuenta.estado_alpaca = estado
+        cuenta.save(update_fields=['estado_alpaca', 'actualizado_en'])
+    return estado == 'ACTIVE'
+
+
 def _enviar(orden, broker):
-    cuenta = _cuenta_de(orden)
-    if cuenta is None or cuenta.estado == CuentaBroker.Estado.RECHAZADA:
-        _rechazar(orden, 'ENVIO', 'El usuario no tiene cuenta en el broker')
+    cuenta = _cuenta_de(orden) or asegurar_cuenta(orden.usuario_id)
+    if cuenta.estado == CuentaBroker.Estado.RECHAZADA:
+        _rechazar(orden, 'ENVIO', f'El broker rechazó la cuenta del usuario: {cuenta.ultimo_error}')
         return
     if cuenta.estado != CuentaBroker.Estado.ACTIVA or not cuenta.alpaca_account_id:
-        _reintentar(orden, 'la cuenta del usuario en el broker aún no está activa')
+        _esperar_cuenta(orden, 'la cuenta del usuario en el broker aún se está creando')
+        return
+    if not _cuenta_lista(cuenta, broker):
+        _esperar_cuenta(orden, f'el broker aún no aprueba la cuenta ({cuenta.estado_alpaca})')
         return
     resultado = broker.enviar_orden(str(cuenta.alpaca_account_id), {
         'ordenId': str(orden.orden_id), 'ticker': orden.ticker, 'lado': orden.lado,

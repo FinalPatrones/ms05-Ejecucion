@@ -70,6 +70,11 @@ class BrokerOrdenesFalso(BrokerCuentasFalso):
     def cancelar(self, order_id):
         self.ordenes[order_id]['estado'] = 'canceled'
 
+    estado_de_cuentas = 'ACTIVE'
+
+    def estado_cuenta(self, _account_id):
+        return self.estado_de_cuentas
+
     def transferir(self, account_id, direccion, monto):
         self.transferencias.append((account_id, direccion, str(monto)))
         if self.modo_orden == '5xx':

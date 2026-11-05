@@ -8,6 +8,8 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from ..broker.puertos import ResultadoCreacion
+from ..identidad.ms01 import DatosNoDisponibles, obtener_datos_broker
 from ..mensajeria.sobre import SobreInvalido, crear_sobre, datos_de
 from ..models import CuentaBroker, EventoInbox, EventoOutbox
 
@@ -48,7 +50,7 @@ def calcular_backoff(intentos, tope=None):
     return min(2 ** min(intentos, 32), tope)
 
 
-def procesar_pendientes(broker, lote=10):
+def procesar_pendientes(broker, lote=10, fuente_datos=None):
     """Intenta crear en el broker las cuentas PENDIENTE cuyo próximo intento ya llegó.
 
     Cada cuenta se procesa en su propia transacción y con la fila bloqueada, para
@@ -70,13 +72,40 @@ def procesar_pendientes(broker, lote=10):
             )
             if cuenta is None:
                 continue  # otro trabajador la tomó o ya cambió
-            _procesar_cuenta(cuenta, broker)
+            _procesar_cuenta(cuenta, broker, fuente_datos or obtener_datos_broker)
             procesadas += 1
     return procesadas
 
 
-def _procesar_cuenta(cuenta, broker):
-    resultado = broker.crear_cuenta(cuenta.datos_registro or {})
+def _datos_completos(datos):
+    return bool(datos and datos.get('documento') and datos.get('direccion') and datos.get('acuerdos'))
+
+
+def _procesar_cuenta(cuenta, broker, fuente_datos):
+    datos = cuenta.datos_registro or {}
+    if not _datos_completos(datos):
+        # UsuarioRegistrado no trae identidad ni dirección: se piden a ms01.
+        try:
+            datos = fuente_datos(cuenta.usuario_id)
+        except DatosNoDisponibles as exc:
+            resultado = ResultadoCreacion.reintentar(str(exc))
+        else:
+            cuenta.datos_registro = datos
+            resultado = broker.crear_cuenta(datos)
+    else:
+        resultado = broker.crear_cuenta(datos)
+    _aplicar_resultado(cuenta, resultado)
+
+
+def asegurar_cuenta(usuario_id):
+    """La cuenta del usuario; si no existe (su UsuarioRegistrado se perdió), la crea PENDIENTE."""
+    cuenta, creada = CuentaBroker.objects.get_or_create(usuario_id=usuario_id)
+    if creada:
+        log.info('Usuario %s sin cuenta registrada: se crea PENDIENTE con datos de ms01', usuario_id)
+    return cuenta
+
+
+def _aplicar_resultado(cuenta, resultado):
     ahora = timezone.now()
 
     if resultado.tipo == 'OK':

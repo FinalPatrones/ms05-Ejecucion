@@ -94,6 +94,10 @@ class BrokerOrdenes(Protocol):
         """Estado actual de la orden en el broker."""
         ...
 
+    def estado_cuenta(self, account_id: str) -> str | None:
+        """Estado de la cuenta en el broker (SUBMITTED, APPROVED, ACTIVE…) o None si no se pudo leer."""
+        ...
+
     def transferir(self, account_id: str, direccion: str, monto: str) -> ResultadoOperacion:
         """Depósito (INCOMING) o retiro (OUTGOING) por ACH simulado del sandbox."""
         ...

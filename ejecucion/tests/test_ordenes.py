@@ -113,17 +113,41 @@ class OrdenesTests(TestCase):
         self.assertEqual(OrdenExterna.objects.get().estado, OrdenExterna.Estado.FALLIDA)
         self.assertEqual(eventos('OrdenRechazada')[0]['origen'], 'ENVIO')
 
-    def test_sin_cuenta_falla_y_con_cuenta_pendiente_espera(self):
+    def test_sin_cuenta_la_crea_y_espera(self):
         otro = uuid.uuid4()
         registrar_orden_lista(orden_lista(otro))
         procesar_envios(BrokerOrdenesFalso())
+        self.assertEqual(OrdenExterna.objects.get(usuario_id=otro).estado, OrdenExterna.Estado.POR_ENVIAR)
+        self.assertEqual(CuentaBroker.objects.get(usuario_id=otro).estado, CuentaBroker.Estado.PENDIENTE)
+
+    def test_espera_a_que_el_broker_active_la_cuenta(self):
+        broker = BrokerOrdenesFalso()
+        broker.estado_de_cuentas = 'SUBMITTED'
+        CuentaBroker.objects.filter(usuario_id=self.usuario).update(estado_alpaca='SUBMITTED')
+        registrar_orden_lista(orden_lista(self.usuario))
+        procesar_envios(broker)
+        orden = OrdenExterna.objects.get()
+        self.assertEqual((orden.estado, orden.intentos), (OrdenExterna.Estado.POR_ENVIAR, 0))
+        self.assertIn('SUBMITTED', orden.ultimo_error)
+
+        broker.estado_de_cuentas = 'ACTIVE'
+        OrdenExterna.objects.update(proximo_intento_en=timezone.now() - timedelta(seconds=1))
+        procesar_envios(broker)
+        self.assertEqual(OrdenExterna.objects.get().estado, OrdenExterna.Estado.ENVIADA)
+        self.assertEqual(CuentaBroker.objects.get(usuario_id=self.usuario).estado_alpaca, 'ACTIVE')
+
+    @override_settings(ORDENES_ESPERA_CUENTA_SEGUNDOS=0)
+    def test_si_la_cuenta_no_queda_lista_a_tiempo_falla(self):
+        registrar_orden_lista(orden_lista(uuid.uuid4()))
+        procesar_envios(BrokerOrdenesFalso())
         self.assertEqual(OrdenExterna.objects.get().estado, OrdenExterna.Estado.FALLIDA)
 
-        pendiente = uuid.uuid4()
-        CuentaBroker.objects.create(usuario_id=pendiente)
-        registrar_orden_lista(orden_lista(pendiente))
+    def test_cuenta_rechazada_falla(self):
+        rechazado = uuid.uuid4()
+        CuentaBroker.objects.create(usuario_id=rechazado, estado=CuentaBroker.Estado.RECHAZADA, ultimo_error='x')
+        registrar_orden_lista(orden_lista(rechazado))
         procesar_envios(BrokerOrdenesFalso())
-        self.assertEqual(OrdenExterna.objects.get(usuario_id=pendiente).estado, OrdenExterna.Estado.POR_ENVIAR)
+        self.assertEqual(OrdenExterna.objects.get().estado, OrdenExterna.Estado.FALLIDA)
 
     def test_cancelada_en_el_broker_tras_una_parte(self):
         registrar_orden_lista(orden_lista(self.usuario))
@@ -150,6 +174,8 @@ class OrdenesTests(TestCase):
         registrar_fondos(retiro)
         procesar_transferencias(broker)
         self.assertEqual(Transferencia.objects.get(direccion='OUTGOING').intentos, 1)
+        # El retiro de un usuario sin cuenta la deja PENDIENTE para crearla con datos de ms01.
+        self.assertEqual(CuentaBroker.objects.get(usuario_id=retiro['usuarioId']).estado, 'PENDIENTE')
         with self.assertRaises(SobreInvalido):
             registrar_fondos(leer_sobre(serializar(crear_sobre('FondosDepositados', {'monto': '-1'}))))
 
