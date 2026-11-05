@@ -179,6 +179,14 @@ class OrdenesTests(TestCase):
         with self.assertRaises(SobreInvalido):
             registrar_fondos(leer_sobre(serializar(crear_sobre('FondosDepositados', {'monto': '-1'}))))
 
+    def test_una_transferencia_sin_cuenta_crea_la_cuenta(self):
+        usuario = uuid.uuid4()
+        Transferencia.objects.create(movimiento_id=uuid.uuid4(), usuario_id=usuario, direccion='INCOMING',
+                                     monto=Decimal('10000'))
+        procesar_transferencias(BrokerOrdenesFalso())
+        self.assertEqual(CuentaBroker.objects.get(usuario_id=usuario).estado, CuentaBroker.Estado.PENDIENTE)
+        self.assertEqual(Transferencia.objects.get().estado, Transferencia.Estado.PENDIENTE)
+
     @override_settings(BROKER_CUENTAS_BACKEND='falso')
     def test_el_trabajador_hace_una_vuelta_completa(self):
         registrar_orden_lista(orden_lista(self.usuario, cantidad='2'))

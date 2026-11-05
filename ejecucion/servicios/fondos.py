@@ -64,8 +64,9 @@ def procesar_transferencias(broker, lote=10):
 
 
 def _transferir(t, broker):
-    cuenta = CuentaBroker.objects.filter(usuario_id=t.usuario_id).first()
-    if cuenta is None or cuenta.estado != CuentaBroker.Estado.ACTIVA or not cuenta.alpaca_account_id:
+    # Un depósito anterior a la cuenta (usuario cuyo UsuarioRegistrado se perdió) la crea aquí.
+    cuenta = CuentaBroker.objects.filter(usuario_id=t.usuario_id).first() or asegurar_cuenta(t.usuario_id)
+    if cuenta.estado != CuentaBroker.Estado.ACTIVA or not cuenta.alpaca_account_id:
         resultado_motivo = 'la cuenta del usuario en el broker aún no está activa'
         _esperar(t, resultado_motivo)
         return
