@@ -29,7 +29,7 @@ INTERVALO = 1.0  # segundos
 class Command(BaseCommand):
     help = 'Publica los eventos pendientes del outbox en inf02 (RabbitMQ).'
 
-    def handle(self, *args, **opciones):
+    def handle(self, *args, **_opciones):
         parametros = pika.URLParameters(settings.RABBITMQ_URL)
         parametros.heartbeat = 60
         while True:

@@ -4,8 +4,8 @@ from unittest import mock
 from django.test import TestCase
 
 from ejecucion.management.commands.consumir_eventos import procesar_mensaje
-from ejecucion.mensajeria.sobre import crear_sobre, serializar
 from ejecucion.management.commands.publicar_outbox import Command as PublicarOutbox
+from ejecucion.mensajeria.sobre import crear_sobre, serializar
 from ejecucion.models import CuentaBroker, EventoOutbox
 
 from .datos import sobre_usuario_registrado
@@ -52,8 +52,9 @@ class ConsumidorTests(TestCase):
         self.assertFalse(CuentaBroker.objects.exists())
 
     @mock.patch('ejecucion.management.commands.consumir_eventos.time.sleep')
-    @mock.patch('ejecucion.management.commands.consumir_eventos.registrar_usuario', side_effect=RuntimeError('bd caída'))
-    def test_error_temporal_reencola(self, _registrar, _sleep):
+    @mock.patch.dict('ejecucion.management.commands.consumir_eventos.MANEJADORES',
+                     {'UsuarioRegistrado': mock.Mock(side_effect=RuntimeError('bd caída'))})
+    def test_error_temporal_reencola(self, _sleep):
         canal = mock.Mock()
 
         with self.assertLogs('ejecucion.management.commands.consumir_eventos', 'ERROR'):

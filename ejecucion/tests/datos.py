@@ -37,4 +37,6 @@ def datos_usuario(usuario_id=None, **cambios):
 def sobre_usuario_registrado(usuario_id=None, event_id=None, **cambios):
     sobre = crear_sobre('UsuarioRegistrado', datos_usuario(usuario_id, **cambios), event_id=event_id)
     sobre['productor'] = 'ms01'
+    # Como lo deja leer_sobre: sobre plano más los datos en 'datos'.
+    sobre['datos'] = datos_usuario(usuario_id=sobre['usuarioId'], **cambios)
     return sobre

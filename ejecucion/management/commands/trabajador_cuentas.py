@@ -24,6 +24,10 @@ log = logging.getLogger(__name__)
 class Command(BaseCommand):
     help = 'Crea las cuentas pendientes en el broker (con backoff).'
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._seguir = True
+
     def add_arguments(self, parser):
         parser.add_argument('--intervalo', type=float, default=5.0, help='Segundos entre ciclos (5).')
         parser.add_argument('--lote', type=int, default=10, help='Cuentas por ciclo (10).')
@@ -56,5 +60,5 @@ class Command(BaseCommand):
         while self._seguir and time.monotonic() < fin:
             time.sleep(min(0.5, fin - time.monotonic()))
 
-    def _detener(self, signum, frame):
+    def _detener(self, _signum, _frame):
         self._seguir = False

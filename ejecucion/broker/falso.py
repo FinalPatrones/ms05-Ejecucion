@@ -1,8 +1,9 @@
 """Broker simulado para pruebas y desarrollo sin Alpaca."""
 
 import uuid
+from decimal import Decimal
 
-from .puertos import ResultadoCreacion
+from .puertos import OrdenBroker, ResultadoCreacion, ResultadoOperacion
 
 MODOS = ('ok', '5xx', '4xx', '429')
 
@@ -25,3 +26,52 @@ class BrokerCuentasFalso:
         if self.modo == '429':
             return ResultadoCreacion.reintentar('límite de peticiones del broker (429)', self.retry_after)
         return ResultadoCreacion.rechazado('identity.tax_id no es válido')
+
+
+class BrokerOrdenesFalso(BrokerCuentasFalso):
+    """Broker simulado de órdenes: las llena al consultarlas, en una o dos partes.
+
+    ``modo_orden``: ``ok`` (acepta), ``rechazo`` (422 saldo insuficiente),
+    ``5xx`` (falla temporal). ``parcial=True`` llena la mitad en la primera consulta.
+    """
+
+    def __init__(self, modo_orden='ok', parcial=False, precio='100.00', **kwargs):
+        super().__init__(**kwargs)
+        self.modo_orden = modo_orden
+        self.parcial = parcial
+        self.precio = Decimal(precio)
+        self.ordenes = {}
+        self.transferencias = []
+
+    def enviar_orden(self, _account_id, orden):
+        if self.modo_orden == 'rechazo':
+            return ResultadoOperacion.rechazado('insufficient buying power', codigo='403')
+        if self.modo_orden == '5xx':
+            return ResultadoOperacion.reintentar('el broker respondió 503')
+        order_id = str(uuid.uuid4())
+        self.ordenes[order_id] = {'qty': Decimal(str(orden['cantidad'])), 'llenada': Decimal('0'), 'consultas': 0,
+                                  'estado': 'accepted'}
+        return ResultadoOperacion.ok(orden=OrdenBroker(order_id, 'accepted'))
+
+    def consultar_orden(self, _account_id, order_id):
+        o = self.ordenes[order_id]
+        o['consultas'] += 1
+        if o['estado'] in ('accepted', 'partially_filled'):
+            if self.parcial and o['consultas'] == 1:
+                o['llenada'] = (o['qty'] / 2).quantize(Decimal('1'))
+                o['estado'] = 'partially_filled'
+            else:
+                o['llenada'] = o['qty']
+                o['estado'] = 'filled'
+        precio = str(self.precio) if o['llenada'] > 0 else None
+        return ResultadoOperacion.ok(orden=OrdenBroker(order_id, o['estado'], str(o['llenada']), precio,
+                                                       '2026-11-05T14:31:02Z'))
+
+    def cancelar(self, order_id):
+        self.ordenes[order_id]['estado'] = 'canceled'
+
+    def transferir(self, account_id, direccion, monto):
+        self.transferencias.append((account_id, direccion, str(monto)))
+        if self.modo_orden == '5xx':
+            return ResultadoOperacion.reintentar('el broker respondió 503')
+        return ResultadoOperacion.ok(referencia=str(uuid.uuid4()))

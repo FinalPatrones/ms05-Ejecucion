@@ -1,0 +1,28 @@
+# Calidad en cada PR hacia main, en los servidores de GitHub (no en la VPS):
+# compileall, Ruff, Pylint, pruebas y cobertura >= 80 %. Lo mismo que `make calidad`.
+name: Calidad
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  calidad:
+    name: Linters y pruebas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Instalar dependencias
+        # Versiones fijadas en requirements*.txt (==) y solo wheels
+        # (--only-binary :all:): no se ejecutan scripts de setup de sdists.
+        run: pip install --only-binary :all: -r requirements-dev.txt
+
+      - name: Calidad
+        run: make calidad

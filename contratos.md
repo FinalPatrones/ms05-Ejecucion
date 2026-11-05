@@ -32,7 +32,8 @@
 
 | Evento | Publicador | Efecto en ms05 |
 |---|---|---|
-| `OrdenLista` | ms04 | Envía la orden al broker. |
+| `OrdenLista` | ms04 | Envía la orden al broker (MARKET/LIMIT, `client_order_id` = `ordenId`). |
+| `FondosDepositados` / `FondosRetirados` | ms06 | Transferencia ACH a la cuenta del usuario en Alpaca (sandbox). |
 | `UsuarioRegistrado` | ms01 | Crea la cuenta del usuario en Alpaca. |
 
 ## Detalle: creación de cuentas en el broker (HU-08)
@@ -109,3 +110,16 @@ Si falta un dato obligatorio, la cuenta queda `RECHAZADA` con el motivo `falta e
 | ID | API | Uso |
 |---|---|---|
 | ext01 | Alpaca Broker API (sandbox) | Cuentas por usuario, envío y cancelación de órdenes, flujo de eventos de operaciones. |
+
+## Detalle: órdenes y ejecuciones (S4-07, 5-nov)
+
+Sobre **plano** (contratos de eventos §1.2). Campos de `OrdenEjecutada` / `OrdenEjecucionParcial`:
+`ordenId`, `usuarioId`, `comisionistaId`, `mercadoCodigo`, `ticker`, `lado`, `tipoOrden`,
+`cantidad`, `moneda`, `reservaId`, `ejecucionId` (`<orden Alpaca>:<acumulada>`),
+`cantidadEjecutada` (esta porción), `precioEjecucion` (de esta porción), `cantidadAcumulada`,
+`cantidadPendiente`, `ejecutadaEn`, `ordenExternaId`.
+
+`OrdenRechazada`: los comunes más `origen` (`BROKER` | `ENVIO`), `codigo` (HTTP o estado de
+Alpaca: `canceled`, `expired`, `rejected`…), `motivo` y `cantidadEjecutada` (lo ejecutado antes).
+
+`CuentaBrokerCreada`: `usuarioId`, `cuentaExternaId`, `estado` (de Alpaca), `motivo`.

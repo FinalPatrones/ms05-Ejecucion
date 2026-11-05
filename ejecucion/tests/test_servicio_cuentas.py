@@ -32,11 +32,12 @@ class ProcesarPendientesTests(TestCase):
         self.assertEqual(evento.tipo, 'CuentaBrokerCreada')
         self.assertIsNone(evento.publicado_en)
         self.assertEqual(evento.payload['eventId'], str(evento.event_id))
-        self.assertEqual(evento.payload['datos'], {
-            'usuarioId': str(self.cuenta.usuario_id),
-            'alpacaAccountId': str(self.cuenta.alpaca_account_id),
-            'estadoBroker': 'SUBMITTED',
-        })
+        # Sobre plano con los campos de E15 que lee ms01.
+        self.assertNotIn('datos', evento.payload)
+        self.assertEqual(evento.payload['usuarioId'], str(self.cuenta.usuario_id))
+        self.assertEqual(evento.payload['cuentaExternaId'], str(self.cuenta.alpaca_account_id))
+        self.assertEqual(evento.payload['estado'], 'SUBMITTED')
+        self.assertEqual(evento.payload['productor'], 'ms05')
         self.assertEqual(broker.llamadas[0]['correo'], 'ana.perez@example.com')
 
     def test_5xx_sube_intentos_y_aplica_backoff(self):  # CA2

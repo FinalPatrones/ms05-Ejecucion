@@ -30,6 +30,16 @@ from django.db import close_old_connections
 from ...mensajeria import rabbit
 from ...mensajeria.sobre import SobreInvalido, leer_sobre
 from ...servicios.cuentas import USUARIO_REGISTRADO, registrar_usuario
+from ...servicios.fondos import FONDOS_DEPOSITADOS, FONDOS_RETIRADOS, registrar_fondos
+from ...servicios.ordenes import ORDEN_LISTA, registrar_orden_lista
+
+# Manejador de cada evento que consume ms05 (cola ms05.eventos).
+MANEJADORES = {
+    USUARIO_REGISTRADO: registrar_usuario,
+    ORDEN_LISTA: registrar_orden_lista,
+    FONDOS_DEPOSITADOS: registrar_fondos,
+    FONDOS_RETIRADOS: registrar_fondos,
+}
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +47,7 @@ ESPERA_RECONEXION_SEGUNDOS = 5
 ESPERA_ERROR_BD_SEGUNDOS = 5
 
 
-def procesar_mensaje(canal, metodo, propiedades, cuerpo):
+def procesar_mensaje(canal, metodo, _propiedades, cuerpo):
     """Callback de pika. Hace ack solo cuando el cambio ya quedó guardado."""
     close_old_connections()
     try:
@@ -47,13 +57,14 @@ def procesar_mensaje(canal, metodo, propiedades, cuerpo):
         canal.basic_nack(delivery_tag=metodo.delivery_tag, requeue=False)
         return
 
-    if sobre['tipo'] != USUARIO_REGISTRADO:
+    manejador = MANEJADORES.get(sobre['tipo'])
+    if manejador is None:
         log.info('Evento %s sin manejador (tipo %s); se ignora', sobre['eventId'], sobre['tipo'])
         canal.basic_ack(delivery_tag=metodo.delivery_tag)
         return
 
     try:
-        registrar_usuario(sobre)
+        manejador(sobre)
     except SobreInvalido as exc:
         log.error('Evento %s descartado (va a la DLQ): %s', sobre['eventId'], exc)
         canal.basic_nack(delivery_tag=metodo.delivery_tag, requeue=False)
@@ -76,7 +87,7 @@ def _detener(signum, frame):
 class Command(BaseCommand):
     help = 'Consume los eventos de inf02 (cola ms05.eventos) con inbox idempotente.'
 
-    def handle(self, *args, **opciones):
+    def handle(self, *args, **_opciones):
         signal.signal(signal.SIGTERM, _detener)
         while True:
             conexion = None

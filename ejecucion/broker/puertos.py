@@ -39,3 +39,61 @@ class BrokerCuentas(Protocol):
     def crear_cuenta(self, datos: dict) -> ResultadoCreacion:
         """Crea la cuenta del usuario descrito en `datos` (payload de UsuarioRegistrado)."""
         ...
+
+
+@dataclass(frozen=True)
+class OrdenBroker:
+    """Estado de una orden en el broker, ya traducido (S4-07).
+
+    ``estado`` es el de Alpaca tal cual (new, accepted, partially_filled, filled,
+    canceled, expired, rejected...). ``cantidad_ejecutada`` y ``precio_promedio``
+    son acumulados.
+    """
+
+    order_id: str
+    estado: str
+    cantidad_ejecutada: str = '0'
+    precio_promedio: str | None = None
+    actualizada_en: str | None = None
+
+
+@dataclass(frozen=True)
+class ResultadoOperacion:
+    """Resultado de enviar una orden o una transferencia.
+
+    - OK: aceptada (``orden`` o ``referencia`` informados).
+    - REINTENTAR: falla temporal (5xx, timeout, 429, cuenta aún sin aprobar).
+    - RECHAZADO: el broker no la acepta (saldo, símbolo, datos); no se reintenta.
+    """
+
+    tipo: TipoResultado
+    orden: OrdenBroker | None = None
+    referencia: str | None = None
+    codigo: str | None = None
+    motivo: str | None = None
+
+    @classmethod
+    def ok(cls, orden=None, referencia=None):
+        return cls('OK', orden=orden, referencia=referencia)
+
+    @classmethod
+    def reintentar(cls, motivo):
+        return cls('REINTENTAR', motivo=motivo)
+
+    @classmethod
+    def rechazado(cls, motivo, codigo=None):
+        return cls('RECHAZADO', motivo=motivo, codigo=codigo)
+
+
+class BrokerOrdenes(Protocol):
+    def enviar_orden(self, account_id: str, orden: dict) -> ResultadoOperacion:
+        """Envía la orden (``client_order_id`` = ID de ms04). Idempotente."""
+        ...
+
+    def consultar_orden(self, account_id: str, order_id: str) -> ResultadoOperacion:
+        """Estado actual de la orden en el broker."""
+        ...
+
+    def transferir(self, account_id: str, direccion: str, monto: str) -> ResultadoOperacion:
+        """Depósito (INCOMING) o retiro (OUTGOING) por ACH simulado del sandbox."""
+        ...
