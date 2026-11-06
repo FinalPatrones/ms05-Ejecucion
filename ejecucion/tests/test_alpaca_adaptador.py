@@ -154,3 +154,25 @@ class MapeoTests(SimpleTestCase):
         self.assertEqual(cuerpo['identity']['country_of_tax_residence'], 'USA')
         self.assertFalse(any(cuerpo['disclosures'].values()))
         self.assertEqual(cuerpo['contact']['state'], 'CA')
+
+
+class AsciiAlpacaTests(SimpleTestCase):
+    def test_quita_tildes_y_letras_especiales(self):
+        from ejecucion.broker.alpaca import ascii_imprimible
+
+        self.assertEqual(ascii_imprimible('Bogotá D.C.'), 'Bogota D.C.')
+        self.assertEqual(ascii_imprimible('Ñuñoa  Peñalosa'), 'Nunoa Penalosa')
+        self.assertEqual(ascii_imprimible('Müller Straße Ærø'), 'Muller Strasse AEro')
+        self.assertEqual(ascii_imprimible('Calle 1\t#2-3\x00'), 'Calle 1 #2-3')
+        self.assertEqual(ascii_imprimible('東京'), '')
+        self.assertIsNone(ascii_imprimible(None))
+
+    def test_el_cuerpo_de_alpaca_va_en_ascii(self):
+        datos = datos_usuario(nombres='José Ángel', apellidos='Peña Núñez')
+        datos['direccion'] = {**datos['direccion'], 'ciudad': 'Bogotá', 'estado': 'Cundinamarca',
+                              'lineas': ['Calle 40 # 8-50, Teusaquillo']}
+        cuerpo = mapear_a_alpaca(datos)
+        self.assertEqual(cuerpo['contact']['city'], 'Bogota')
+        self.assertEqual(cuerpo['identity']['given_name'], 'Jose Angel')
+        self.assertEqual(cuerpo['identity']['family_name'], 'Pena Nunez')
+        self.assertTrue(all(32 <= ord(ch) < 127 for ch in json.dumps(cuerpo, ensure_ascii=False)))

@@ -37,3 +37,12 @@ Broker API (latencia), cuentas por estado, órdenes por estado y transferencias 
   plantilla de ms02; ahora es `MS05_URL`.
 - La saga completa con RabbitMQ (OrdenLista → orden → OrdenEjecutada) se prueba en inf04 con
   `make saga` (PR inf04 #9): `SAGA OK`.
+
+## Alpaca rechaza tildes (6-nov)
+En producción la primera cuenta creada con los datos de ms01 quedó RECHAZADA:
+`city must contain only printable/visible/non-control ASCII characters` (la ciudad tenía tilde).
+`broker/alpaca.py` pasa nombres y dirección a ASCII imprimible antes de enviarlos
+(`Bogotá` → `Bogota`, `Ñuñoa` → `Nunoa`, `Straße` → `Strasse`; los espacios de control se vuelven
+espacio y lo que no tiene equivalente se descarta). La migración 0005 reencola las cuentas
+rechazadas por ese motivo; la transferencia pendiente del usuario sigue sola cuando la cuenta
+queda activa. `make calidad`: 77 pruebas.
