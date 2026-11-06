@@ -1,0 +1,42 @@
+{
+  "info": {
+    "name": "ms05 · Ejecución",
+    "description": "Integración de ms05 (red backend o local). Con BROKER_CUENTAS_BACKEND=falso no llama a Alpaca. La saga completa (OrdenLista → orden → OrdenEjecutada) se prueba en inf04 con `make saga`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [{ "key": "usuarioInexistente", "value": "00000000-0000-4000-8000-000000000000" }],
+  "item": [
+    {
+      "name": "Salud",
+      "request": { "method": "GET", "url": "{{baseUrl}}/salud" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('200 y estado ok', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().estado).to.eql('ok'); });"
+      ] } }]
+    },
+    {
+      "name": "Cuenta de un usuario sin registrar",
+      "request": { "method": "GET", "url": "{{baseUrl}}/interno/cuentas/{{usuarioInexistente}}" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('404 con el usuario', () => { pm.response.to.have.status(404); pm.expect(pm.response.json().usuarioId).to.eql(pm.collectionVariables.get('usuarioInexistente')); });"
+      ] } }]
+    },
+    {
+      "name": "Estado del broker sin rol de administrador",
+      "request": { "method": "GET", "header": [{ "key": "X-Usuario-Roles", "value": "INVERSIONISTA" }],
+                   "url": "{{baseUrl}}/admin/broker/estado" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('403', () => pm.response.to.have.status(403));"
+      ] } }]
+    },
+    {
+      "name": "Estado del broker como administrador",
+      "request": { "method": "GET", "header": [{ "key": "X-Usuario-Roles", "value": "ADMINISTRADOR" }],
+                   "url": "{{baseUrl}}/admin/broker/estado" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "const d = pm.response.json();",
+        "pm.test('200 con el resumen', () => { pm.response.to.have.status(200); pm.expect(d).to.have.property('conectado'); pm.expect(d).to.have.property('cuentas'); });",
+        "pm.test('nunca expone credenciales', () => { const t = pm.response.text().toLowerCase(); pm.expect(t).to.not.include('client_secret'); pm.expect(t).to.not.include('access_token'); });"
+      ] } }]
+    }
+  ]
+}
