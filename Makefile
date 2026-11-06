@@ -3,10 +3,10 @@
 #   make calidad       compileall + Ruff + Pylint + pruebas con cobertura >= 80 %
 #   make lint          solo compilación y linters (Ruff + Pylint)
 #   make pruebas       pruebas con cobertura
-#   make integracion   colección Postman contra un ms05 ya levantado (MS02_URL)
+#   make integracion   colección Postman contra un ms05 ya levantado (MS05_URL)
 
 PY ?= python
-MS02_URL ?= http://localhost:8000
+MS05_URL ?= http://localhost:8105
 
 .PHONY: calidad lint compile ruff pylint pruebas integracion
 
@@ -28,5 +28,5 @@ pruebas:
 	$(PY) -m coverage report
 
 integracion:
-	npx -y newman run postman/ms05-mercados.postman_collection.json -e postman/local.postman_environment.json \
-		--env-var baseUrl=$(MS02_URL)
+	npx -y newman run postman/ms05-ejecucion.postman_collection.json -e postman/local.postman_environment.json \
+		--env-var baseUrl=$(MS05_URL)

@@ -22,3 +22,18 @@ tienen fila en `cuenta_broker`.
 
 ## Verificación
 `make calidad`: 69 pruebas, cobertura 84 %, Ruff y Pylint 10/10.
+
+## Estado de la integración (UI-ADM-08 · AUD-225 "API keys")
+`GET /admin/broker/estado` (por inf01: `/api/admin/broker/estado`, solo ADMINISTRADOR): si las
+credenciales OAuth2 están configuradas (sin mostrarlas), si se obtiene el token y responde la
+Broker API (latencia), cuentas por estado, órdenes por estado y transferencias pendientes.
+
+## Integración (AUD-219)
+- Bróker simulado: `BROKER_CUENTAS_BACKEND=falso` (`broker/falso.py`) cubre cuentas, órdenes
+  (con ejecución parcial), estado de la cuenta y transferencias.
+- Postman (`make integracion`, `postman/`): salud, cuenta inexistente (404) y estado del broker
+  (403 sin rol, 200 como administrador sin exponer credenciales). Contra un ms05 local con el
+  bróker simulado: 4 peticiones, 5 aserciones, 0 fallas. El `Makefile` traía `MS02_URL` de la
+  plantilla de ms02; ahora es `MS05_URL`.
+- La saga completa con RabbitMQ (OrdenLista → orden → OrdenEjecutada) se prueba en inf04 con
+  `make saga` (PR inf04 #9): `SAGA OK`.
