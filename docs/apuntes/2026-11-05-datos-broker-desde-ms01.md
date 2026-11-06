@@ -22,3 +22,8 @@ tienen fila en `cuenta_broker`.
 
 ## Verificación
 `make calidad`: 69 pruebas, cobertura 84 %, Ruff y Pylint 10/10.
+
+## Estado de la integración (UI-ADM-08 · AUD-225 "API keys")
+`GET /admin/broker/estado` (por inf01: `/api/admin/broker/estado`, solo ADMINISTRADOR): si las
+credenciales OAuth2 están configuradas (sin mostrarlas), si se obtiene el token y responde la
+Broker API (latencia), cuentas por estado, órdenes por estado y transferencias pendientes.

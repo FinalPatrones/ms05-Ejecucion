@@ -344,3 +344,21 @@ class AlpacaBrokerOrdenes(AlpacaBrokerCuentas):
         if r.is_success:
             return str(r.json()['id']), None
         return None, ResultadoOperacion.reintentar(f'relación ACH respondió {r.status_code}: {_motivo_de(r)}')
+
+
+def sondear(broker):
+    """Prueba la conexión con la Broker API sin exponer credenciales: token y una consulta mínima.
+
+    Devuelve ``(conectado, latencia_ms, detalle)``.
+    """
+    inicio = time.monotonic()
+    try:
+        r = broker._peticion('GET', '/v1/accounts', params={'query': 'sondeo-acciones-ud'})  # pylint: disable=protected-access
+    except ErrorAutenticacion as exc:
+        return False, None, f'autenticación: {exc}'
+    except httpx.HTTPError as exc:
+        return False, None, f'red: {type(exc).__name__}'
+    latencia = int((time.monotonic() - inicio) * 1000)
+    if r.is_success:
+        return True, latencia, 'ok'
+    return False, latencia, f'la Broker API respondió {r.status_code}'
