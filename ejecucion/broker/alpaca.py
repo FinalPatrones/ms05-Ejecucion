@@ -6,6 +6,7 @@ ResultadoCreacion. Nunca se loguean documento, fecha de nacimiento ni tokens.
 
 import logging
 import time
+import unicodedata
 from email.utils import parsedate_to_datetime
 
 import httpx
@@ -39,6 +40,25 @@ def _requerido(datos, *ruta):
     return valor
 
 
+# Letras sin descomposición Unicode que hay que cambiar a mano (ß, æ, ø…).
+_EQUIVALENTES_ASCII = str.maketrans({'ß': 'ss', 'Æ': 'AE', 'æ': 'ae', 'Ø': 'O', 'ø': 'o', 'Ł': 'L', 'ł': 'l',
+                                     'Đ': 'D', 'đ': 'd', 'Œ': 'OE', 'œ': 'oe'})
+
+
+def ascii_imprimible(texto):
+    """Alpaca solo acepta ASCII imprimible en nombres y dirección: 'Bogotá' → 'Bogota', 'Ñuñoa' → 'Nunoa'.
+
+    Quita tildes y diéresis, cambia las letras especiales y descarta lo que no tenga
+    equivalente (caracteres de control o de otros alfabetos). Espacios repetidos se juntan.
+    """
+    if not isinstance(texto, str):
+        return texto
+    sin_marcas = ''.join(ch for ch in unicodedata.normalize('NFKD', texto.translate(_EQUIVALENTES_ASCII))
+                         if not unicodedata.combining(ch))
+    imprimible = ''.join(' ' if ch.isspace() else ch for ch in sin_marcas if ch.isspace() or 32 <= ord(ch) < 127)
+    return ' '.join(imprimible.split())
+
+
 def mapear_a_alpaca(datos):
     """Traduce el payload interno de UsuarioRegistrado al cuerpo de POST /v1/accounts."""
     direccion = _requerido(datos, 'direccion')
@@ -47,18 +67,18 @@ def mapear_a_alpaca(datos):
     contacto = {
         'email_address': _requerido(datos, 'correo'),
         'phone_number': _requerido(datos, 'telefono'),
-        'street_address': lineas if isinstance(lineas, list) else [lineas],
-        'city': _requerido(direccion, 'ciudad'),
-        'postal_code': _requerido(direccion, 'codigoPostal'),
+        'street_address': [ascii_imprimible(linea) for linea in (lineas if isinstance(lineas, list) else [lineas])],
+        'city': ascii_imprimible(_requerido(direccion, 'ciudad')),
+        'postal_code': ascii_imprimible(_requerido(direccion, 'codigoPostal')),
         'country': _requerido(direccion, 'pais'),
     }
     if direccion.get('estado'):
-        contacto['state'] = direccion['estado']
+        contacto['state'] = ascii_imprimible(direccion['estado'])
 
     pais_ciudadania = _requerido(datos, 'paisCiudadania')
     identidad = {
-        'given_name': _requerido(datos, 'nombres'),
-        'family_name': _requerido(datos, 'apellidos'),
+        'given_name': ascii_imprimible(_requerido(datos, 'nombres')),
+        'family_name': ascii_imprimible(_requerido(datos, 'apellidos')),
         'date_of_birth': _requerido(datos, 'fechaNacimiento'),
         'tax_id': _requerido(documento, 'numero'),
         'tax_id_type': documento.get('tipo') or 'NOT_SPECIFIED',
