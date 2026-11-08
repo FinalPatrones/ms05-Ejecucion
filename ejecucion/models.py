@@ -94,6 +94,7 @@ class OrdenExterna(models.Model):
         ENVIADA = 'ENVIADA', 'Aceptada por el broker, sin ejecuciones'
         PARCIAL = 'PARCIAL', 'Ejecutada en parte'
         EJECUTADA = 'EJECUTADA', 'Ejecutada por completo'
+        CANCELADA = 'CANCELADA', 'Cancelada en el broker'
         RECHAZADA = 'RECHAZADA', 'Rechazada, cancelada o vencida en el broker'
         FALLIDA = 'FALLIDA', 'No se pudo enviar'
 
@@ -111,6 +112,7 @@ class OrdenExterna(models.Model):
     estado = models.CharField(max_length=12, choices=Estado.choices, default=Estado.POR_ENVIAR)
     alpaca_order_id = models.CharField(max_length=64, blank=True)
     estado_alpaca = models.CharField(max_length=30, blank=True)
+    cancelacion_solicitada = models.BooleanField(default=False)
     cantidad_ejecutada = models.DecimalField(max_digits=18, decimal_places=6, default=0)
     valor_ejecutado = models.DecimalField(max_digits=20, decimal_places=6, default=0)
     intentos = models.PositiveIntegerField(default=0)
