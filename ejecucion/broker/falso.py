@@ -77,6 +77,8 @@ class BrokerOrdenesFalso(BrokerCuentasFalso):
 
     def transferir(self, account_id, direccion, monto):
         self.transferencias.append((account_id, direccion, str(monto)))
+        if self.modo_orden == 'rechazo':
+            return ResultadoOperacion.rechazado('maximum total daily transfer allowed is $50000', codigo='403')
         if self.modo_orden == '5xx':
             return ResultadoOperacion.reintentar('el broker respondió 503')
         return ResultadoOperacion.ok(referencia=str(uuid.uuid4()))
