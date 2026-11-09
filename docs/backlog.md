@@ -6,6 +6,7 @@ Estados: `[ ]` pendiente · `[~]` en curso · `[x]` hecho (con fecha).
 
 ## Hecho
 
+- [x] 09-nov · Compensación de fondos: un rechazo de Alpaca (o la cuenta RECHAZADA) deja la transferencia RECHAZADA y publica `TransferenciaRechazada` (E33); sin reintentos infinitos. Comando `compensar_transferencias` para los rechazos anteriores. Rama `fix/ms05/fondos/rechazo-de-transferencias`. Apunte `2026-11-09-compensacion-de-fondos.md`.
 - [x] 16-oct · Esqueleto de Django 6.1.2, README, contratos iniciales, Dockerfile, salud y despliegue automático en la VPS.
 - [x] 26-oct · Apunte de datos mínimos para la cuenta en Alpaca (`docs/apuntes/2026-10-26-datos-minimos-alpaca.md`).
 

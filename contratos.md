@@ -27,13 +27,14 @@
 | `OrdenEjecucionParcial` | `/critico` → `/soporte` | ms04, ms06, ms08, ms09, ms10 |
 | `OrdenRechazada` | `/critico` → `/soporte` | ms04, ms06, ms08, ms09 |
 | `CuentaBrokerCreada` | `/critico` → `/soporte` | ms01, ms08 |
+| `TransferenciaRechazada` (E33, 9-nov) | `/critico` → `/soporte` | ms06 (revierte el movimiento), ms08, ms09 |
 
 ## Eventos consumidos (con inbox por `event_id`)
 
 | Evento | Publicador | Efecto en ms05 |
 |---|---|---|
 | `OrdenLista` | ms04 | Envía la orden al broker (MARKET/LIMIT, `client_order_id` = `ordenId`). |
-| `FondosDepositados` / `FondosRetirados` | ms06 | Transferencia ACH a la cuenta del usuario en Alpaca (sandbox). |
+| `FondosDepositados` / `FondosRetirados` | ms06 | Transferencia ACH a la cuenta del usuario en Alpaca (sandbox). Si Alpaca la rechaza o la cuenta está RECHAZADA, la deja RECHAZADA y publica `TransferenciaRechazada`; las fallas temporales se reintentan. |
 | `UsuarioRegistrado` | ms01 | Crea la cuenta del usuario en Alpaca. |
 
 ## Detalle: creación de cuentas en el broker (HU-08)

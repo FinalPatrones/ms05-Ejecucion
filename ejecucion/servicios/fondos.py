@@ -4,6 +4,12 @@ ms06 acredita el saldo interno al validar el OTP y publica ``FondosDepositados``
 ``FondosRetirados``. ms05 los anota (inbox) y el trabajador crea la transferencia
 ACH en la Broker API (en el sandbox el banco es simulado), para que la cuenta del
 usuario tenga poder de compra cuando se envíen sus órdenes.
+
+Si el broker rechaza la transferencia (límite diario, una ACH por día hábil…) o la
+cuenta del usuario fue rechazada, la transferencia queda RECHAZADA y se publica
+``TransferenciaRechazada`` en el outbox, en la misma transacción: ms06 revierte el
+movimiento para que el saldo interno vuelva a cuadrar con Alpaca y ms08 avisa al
+usuario. Es la compensación de la saga de fondos.
 """
 
 import logging
@@ -14,14 +20,19 @@ from decimal import Decimal, InvalidOperation
 from django.db import transaction
 from django.utils import timezone
 
-from ..mensajeria.sobre import SobreInvalido, datos_de
-from ..models import CuentaBroker, EventoInbox, Transferencia
+from ..mensajeria.sobre import SobreInvalido, crear_sobre, datos_de
+from ..models import CuentaBroker, EventoInbox, EventoOutbox, Transferencia
 from .cuentas import asegurar_cuenta, calcular_backoff
 
 log = logging.getLogger(__name__)
 
 FONDOS_DEPOSITADOS = 'FondosDepositados'
 FONDOS_RETIRADOS = 'FondosRetirados'
+TRANSFERENCIA_RECHAZADA = 'TransferenciaRechazada'
+CUENTA_RECHAZADA = 'CUENTA_RECHAZADA'
+MOTIVO_CUENTA_RECHAZADA = 'la cuenta del usuario en el broker fue rechazada'
+# Dirección de Alpaca → operación de ms06.
+OPERACION = {Transferencia.Direccion.ENTRADA: 'DEPOSITO', Transferencia.Direccion.SALIDA: 'RETIRO'}
 
 
 def registrar_fondos(sobre):
@@ -66,9 +77,12 @@ def procesar_transferencias(broker, lote=10):
 def _transferir(t, broker):
     # Un depósito anterior a la cuenta (usuario cuyo UsuarioRegistrado se perdió) la crea aquí.
     cuenta = CuentaBroker.objects.filter(usuario_id=t.usuario_id).first() or asegurar_cuenta(t.usuario_id)
+    if cuenta.estado == CuentaBroker.Estado.RECHAZADA:
+        # Reintentar no sirve: la cuenta no se va a activar con estos datos.
+        rechazar(t, MOTIVO_CUENTA_RECHAZADA, CUENTA_RECHAZADA)
+        return
     if cuenta.estado != CuentaBroker.Estado.ACTIVA or not cuenta.alpaca_account_id:
-        resultado_motivo = 'la cuenta del usuario en el broker aún no está activa'
-        _esperar(t, resultado_motivo)
+        _esperar(t, 'la cuenta del usuario en el broker aún no está activa')
         return
     resultado = broker.transferir(str(cuenta.alpaca_account_id), t.direccion, str(t.monto))
     if resultado.tipo == 'OK':
@@ -78,12 +92,49 @@ def _transferir(t, broker):
         t.save()
         log.info('Transferencia %s enviada al broker', t.movimiento_id)
     elif resultado.tipo == 'RECHAZADO':
-        t.estado = Transferencia.Estado.RECHAZADA
-        t.ultimo_error = (resultado.motivo or '')[:500]
-        t.save()
-        log.error('El broker rechazó la transferencia %s: %s', t.movimiento_id, resultado.motivo)
+        rechazar(t, resultado.motivo or 'el broker rechazó la transferencia', resultado.codigo)
     else:
         _esperar(t, resultado.motivo or 'falla temporal del broker')
+
+
+def rechazar(t, motivo, codigo=None):
+    """Deja la transferencia RECHAZADA y publica ``TransferenciaRechazada`` (misma transacción)."""
+    t.estado = Transferencia.Estado.RECHAZADA
+    t.ultimo_error = (motivo or '')[:500]
+    t.save()
+    _publicar_rechazo(t, motivo, codigo)
+    log.error('Transferencia %s rechazada: %s', t.movimiento_id, motivo)
+
+
+def _publicar_rechazo(t, motivo, codigo):
+    sobre = crear_sobre(TRANSFERENCIA_RECHAZADA, {
+        'movimientoId': str(t.movimiento_id),
+        'usuarioId': str(t.usuario_id),
+        'operacion': OPERACION[t.direccion],
+        'monto': format(Decimal(t.monto), 'f'),
+        'moneda': 'USD',
+        'codigo': codigo,
+        'motivo': (motivo or '')[:500],
+    })
+    EventoOutbox.objects.create(event_id=sobre['eventId'], tipo=TRANSFERENCIA_RECHAZADA, payload=sobre)
+
+
+def rechazos_sin_publicar():
+    """Transferencias RECHAZADA sin ``TransferenciaRechazada`` en el outbox (anteriores a la compensación)."""
+    publicados = {str(p.get('movimientoId')) for p in
+                  EventoOutbox.objects.filter(tipo=TRANSFERENCIA_RECHAZADA).values_list('payload', flat=True)}
+    return [t for t in Transferencia.objects.filter(estado=Transferencia.Estado.RECHAZADA).order_by('creado_en')
+            if str(t.movimiento_id) not in publicados]
+
+
+def publicar_rechazos_pendientes():
+    """Publica la compensación de los rechazos viejos. Idempotente: cada movimiento una sola vez."""
+    publicados = 0
+    for t in rechazos_sin_publicar():
+        with transaction.atomic():
+            _publicar_rechazo(t, t.ultimo_error, 'RECHAZO_PREVIO')
+        publicados += 1
+    return publicados
 
 
 def _esperar(t, motivo):
