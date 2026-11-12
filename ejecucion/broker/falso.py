@@ -43,6 +43,7 @@ class BrokerOrdenesFalso(BrokerCuentasFalso):
         self.ordenes = {}
         self.enviadas = []
         self.transferencias = []
+        self.estados_transferencia = {}
 
     def enviar_orden(self, _account_id, orden):
         self.enviadas.append(dict(orden))
@@ -83,4 +84,16 @@ class BrokerOrdenesFalso(BrokerCuentasFalso):
             return ResultadoOperacion.rechazado('maximum total daily transfer allowed is $50000', codigo='403')
         if self.modo_orden == '5xx':
             return ResultadoOperacion.reintentar('el broker respondió 503')
-        return ResultadoOperacion.ok(referencia=str(uuid.uuid4()))
+        referencia = str(uuid.uuid4())
+        self.estados_transferencia[referencia] = self.estado_transferencia
+        return ResultadoOperacion.ok(referencia=referencia)
+
+    # Estado que tendrán las transferencias nuevas al consultarlas (COMPLETE, QUEUED, RETURNED…).
+    estado_transferencia = 'COMPLETE'
+    motivo_transferencia = None
+
+    def consultar_transferencia(self, _account_id, transfer_id):
+        if self.modo_orden == '5xx':
+            return ResultadoOperacion.reintentar('el broker respondió 503')
+        estado = self.estados_transferencia.get(transfer_id, self.estado_transferencia)
+        return ResultadoOperacion.ok(referencia=estado, motivo=self.motivo_transferencia)

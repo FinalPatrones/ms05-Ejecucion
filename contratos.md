@@ -26,8 +26,8 @@
 | `OrdenEjecutada` | `/critico` → `/soporte` | ms04, ms06, ms08, ms09, ms10 |
 | `OrdenEjecucionParcial` | `/critico` → `/soporte` | ms04, ms06, ms08, ms09, ms10 |
 | `OrdenRechazada` | `/critico` → `/soporte` | ms04, ms06, ms08, ms09 |
-| `CuentaBrokerCreada` | `/critico` → `/soporte` | ms01, ms08 |
-| `TransferenciaRechazada` (E33, 9-nov) | `/critico` → `/soporte` | ms06 (revierte el movimiento), ms08, ms09 |
+| `CuentaBrokerCreada` | `/critico` → `/soporte` | ms01, ms08 (desde el 12-nov también con `estado: REJECTED`) |
+| `TransferenciaRechazada` (E33, 9-nov) | `/critico` → `/soporte` | ms06 (revierte el movimiento), ms08, ms09. Desde el 12-nov también cuando Alpaca devuelve, rechaza o cancela una transferencia ya aceptada (`codigo` `RETURNED`, `REJECTED`, `CANCELED`). |
 
 ## Eventos consumidos (con inbox por `event_id`)
 
@@ -36,6 +36,7 @@
 | `OrdenLista` | ms04 | Envía la orden al broker (MARKET/LIMIT, `client_order_id` = `ordenId`). |
 | `FondosDepositados` / `FondosRetirados` | ms06 | Transferencia ACH a la cuenta del usuario en Alpaca (sandbox). Si Alpaca la rechaza o la cuenta está RECHAZADA, la deja RECHAZADA y publica `TransferenciaRechazada`; las fallas temporales se reintentan. |
 | `UsuarioRegistrado` | ms01 | Crea la cuenta del usuario en Alpaca. |
+| `DatosBrokerActualizados` (E34, 12-nov) | ms01 | El usuario corrigió sus datos: una cuenta RECHAZADA o PENDIENTE vuelve a PENDIENTE, sin datos guardados, y se reintenta con los que ms01 tenga ahora. Una cuenta ACTIVA no cambia. |
 
 ## Detalle: creación de cuentas en el broker (HU-08)
 
@@ -77,10 +78,21 @@ Si falta un dato obligatorio, la cuenta queda `RECHAZADA` con el motivo `falta e
 ### `CuentaBrokerCreada` (publicado): `datos`
 
 ```json
-{ "usuarioId": "uuid", "alpacaAccountId": "uuid", "estadoBroker": "SUBMITTED" }
+{ "usuarioId": "uuid", "cuentaExternaId": "uuid", "estado": "SUBMITTED", "motivo": null }
 ```
 
-`estadoBroker` es el estado que devolvió Alpaca (`SUBMITTED`, `APPROVED`, `ACTIVE`...). La cuenta puede tardar en aprobarse.
+`estado` es el que devolvió Alpaca (`SUBMITTED`, `APPROVED`, `ACTIVE`...). La cuenta puede tardar en aprobarse.
+
+**Rechazo (12-nov).** Si Alpaca rechaza los datos, se publica el mismo evento con `estado: REJECTED`, sin cuenta:
+
+```json
+{ "usuarioId": "uuid", "cuentaExternaId": null, "estado": "REJECTED",
+  "motivo": "state must contain only alphanumeric and space ASCII characters",
+  "campos": ["direccion.departamento"], "interno": false }
+```
+
+- `campos`: campos del formulario de ms01 que Alpaca objetó (`nombre`, `apellido`, `fechaNacimiento`, `numeroDocumento`, `paisCiudadania`, `paisNacimiento`, `paisResidenciaFiscal`, `correo`, `telefono`, `direccion.linea`, `direccion.ciudad`, `direccion.departamento`, `direccion.codigoPostal`, `direccion.pais`). Puede venir vacío si el mensaje no nombra ninguno.
+- `interno`: `true` si el rechazo no depende del usuario (acuerdos o fuentes de fondos mal mapeados): el aviso le dice que el equipo lo revisa en lugar de pedirle corregir.
 
 ### `GET /interno/cuentas/{usuarioId}`
 
