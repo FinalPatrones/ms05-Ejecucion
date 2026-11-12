@@ -73,8 +73,8 @@ class ResultadoOperacion:
     motivo: str | None = None
 
     @classmethod
-    def ok(cls, orden=None, referencia=None, motivo=None):
-        return cls('OK', orden=orden, referencia=referencia, motivo=motivo)
+    def ok(cls, orden=None, referencia=None):
+        return cls('OK', orden=orden, referencia=referencia)
 
     @classmethod
     def reintentar(cls, motivo):
@@ -100,10 +100,4 @@ class BrokerOrdenes(Protocol):
 
     def transferir(self, account_id: str, direccion: str, monto: str) -> ResultadoOperacion:
         """Depósito (INCOMING) o retiro (OUTGOING) por ACH simulado del sandbox."""
-        ...
-
-    def consultar_transferencia(self, account_id: str, transfer_id: str) -> ResultadoOperacion:
-        """Estado de una transferencia ya enviada: OK con ``referencia`` = estado de Alpaca
-        (QUEUED, PENDING, SENT_TO_CLEARING, APPROVED, COMPLETE, RETURNED, REJECTED, CANCELED),
-        REINTENTAR si no se pudo leer. ``motivo`` lleva la razón de un rechazo o devolución."""
         ...

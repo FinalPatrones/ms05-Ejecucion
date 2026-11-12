@@ -85,10 +85,7 @@ class ProcesarPendientesTests(TestCase):
         self.cuenta.refresh_from_db()
         self.assertEqual(self.cuenta.estado, CuentaBroker.Estado.RECHAZADA)
         self.assertEqual(self.cuenta.ultimo_error, 'identity.tax_id no es válido')
-        # Se avisa el rechazo (E15 REJECTED) para que el usuario corrija el documento.
-        [evento] = EventoOutbox.objects.all()
-        self.assertEqual((evento.payload['estado'], evento.payload['cuentaExternaId'], evento.payload['campos'],
-                          evento.payload['interno']), ('REJECTED', None, ['numeroDocumento'], False))
+        self.assertFalse(EventoOutbox.objects.exists())
 
         CuentaBroker.objects.filter(pk=self.cuenta.pk).update(proximo_intento_en=timezone.now())
         procesar_pendientes(broker)
@@ -116,9 +113,7 @@ class ProcesarPendientesTests(TestCase):
         self.cuenta.refresh_from_db()
         self.assertEqual(self.cuenta.estado, CuentaBroker.Estado.RECHAZADA)
         self.assertIsNone(self.cuenta.alpaca_account_id)
-        # Solo el aviso del rechazo (el usuario debe cambiar el correo), no CuentaBrokerCreada exitoso.
-        [evento] = EventoOutbox.objects.all()
-        self.assertEqual((evento.payload['estado'], evento.payload['campos']), ('REJECTED', ['correo']))
+        self.assertFalse(EventoOutbox.objects.exists())
 
 
 class BackoffTests(TestCase):
