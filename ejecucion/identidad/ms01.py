@@ -22,6 +22,9 @@ FUENTES_FONDOS = {
     'NEGOCIO': 'business_income',
     'FAMILIA': 'family',
 }
+# Acuerdos de ms01 que existen en Alpaca. Los demás (HABEAS_DATOS, la política de datos de
+# Acciones UD) son entre el usuario y la plataforma: no se envían al broker, que rechaza la
+# cuenta entera ante un acuerdo que no conoce ("invalid agreement: habeas_datos", 11-nov).
 ACUERDOS = {'CLIENTE_ALPACA': 'customer_agreement'}
 
 
@@ -56,9 +59,8 @@ def traducir(respuesta):
         },
         'fuenteFondos': [FUENTES_FONDOS[f] for f in identidad.get('origenFondos') or [] if f in FUENTES_FONDOS],
         'acuerdos': [
-            {'tipo': ACUERDOS.get(a.get('acuerdo'), str(a.get('acuerdo', '')).lower()),
-             'firmadoEn': a.get('firmadoEn'), 'ip': a.get('ip')}
-            for a in respuesta.get('acuerdos') or []
+            {'tipo': ACUERDOS[a.get('acuerdo')], 'firmadoEn': a.get('firmadoEn'), 'ip': a.get('ip')}
+            for a in respuesta.get('acuerdos') or [] if a.get('acuerdo') in ACUERDOS
         ],
         'divulgaciones': {
             'esPersonaDeControl': bool(declaraciones.get('personaControl')),

@@ -10,6 +10,15 @@ cuenta del usuario fue rechazada, la transferencia queda RECHAZADA y se publica
 ``TransferenciaRechazada`` en el outbox, en la misma transacción: ms06 revierte el
 movimiento para que el saldo interno vuelva a cuadrar con Alpaca y ms08 avisa al
 usuario. Es la compensación de la saga de fondos.
+
+Sincronización sin intervención (12-nov):
+
+- Una transferencia ENVIADA se sigue en el broker hasta que se liquida (COMPLETADA) o
+  Alpaca la devuelve, rechaza o cancela después de aceptarla: entonces también se
+  compensa.
+- Todo rechazo sin ``TransferenciaRechazada`` publicado (``rechazo_publicado``), incluidos
+  los anteriores al 9-nov, lo publica el trabajador en su siguiente vuelta: ya no hace
+  falta correr ``compensar_transferencias`` a mano.
 """
 
 import logging
@@ -31,6 +40,10 @@ FONDOS_RETIRADOS = 'FondosRetirados'
 TRANSFERENCIA_RECHAZADA = 'TransferenciaRechazada'
 CUENTA_RECHAZADA = 'CUENTA_RECHAZADA'
 MOTIVO_CUENTA_RECHAZADA = 'la cuenta del usuario en el broker fue rechazada'
+# Estados finales de una transferencia en Alpaca.
+ESTADOS_LIQUIDADA = ('COMPLETE',)
+ESTADOS_FALLIDA = ('RETURNED', 'REJECTED', 'CANCELED')
+SEGUIMIENTO_SEGUNDOS = 60
 # Dirección de Alpaca → operación de ms06.
 OPERACION = {Transferencia.Direccion.ENTRADA: 'DEPOSITO', Transferencia.Direccion.SALIDA: 'RETIRO'}
 
@@ -89,6 +102,8 @@ def _transferir(t, broker):
         t.estado = Transferencia.Estado.ENVIADA
         t.alpaca_transfer_id = resultado.referencia or ''
         t.ultimo_error = ''
+        t.intentos = 0
+        t.proximo_intento_en = timezone.now() + timedelta(seconds=SEGUIMIENTO_SEGUNDOS)
         t.save()
         log.info('Transferencia %s enviada al broker', t.movimiento_id)
     elif resultado.tipo == 'RECHAZADO':
@@ -101,9 +116,61 @@ def rechazar(t, motivo, codigo=None):
     """Deja la transferencia RECHAZADA y publica ``TransferenciaRechazada`` (misma transacción)."""
     t.estado = Transferencia.Estado.RECHAZADA
     t.ultimo_error = (motivo or '')[:500]
+    t.rechazo_publicado = True
     t.save()
     _publicar_rechazo(t, motivo, codigo)
     log.error('Transferencia %s rechazada: %s', t.movimiento_id, motivo)
+
+
+def seguir_transferencias(broker, lote=10):
+    """Consulta en el broker las transferencias ENVIADA hasta que se liquidan o fallan."""
+    ids = list(Transferencia.objects.filter(estado=Transferencia.Estado.ENVIADA,
+                                            proximo_intento_en__lte=timezone.now())
+               .order_by('proximo_intento_en').values_list('pk', flat=True)[:lote])
+    seguidas = 0
+    for pk in ids:
+        with transaction.atomic():
+            t = (Transferencia.objects.select_for_update(skip_locked=True)
+                 .filter(pk=pk, estado=Transferencia.Estado.ENVIADA).first())
+            if t is None:
+                continue
+            _seguir(t, broker)
+            seguidas += 1
+    return seguidas
+
+
+def _seguir(t, broker):
+    cuenta = CuentaBroker.objects.filter(usuario_id=t.usuario_id).first()
+    if cuenta is None or not cuenta.alpaca_account_id or not t.alpaca_transfer_id:
+        # Aceptada sin referencia: no hay qué consultar; se da por liquidada y queda en el log.
+        log.warning('Transferencia %s ENVIADA sin referencia del broker; no se sigue', t.movimiento_id)
+        t.estado = Transferencia.Estado.COMPLETADA
+        t.estado_alpaca = 'SIN_REFERENCIA'
+        t.save()
+        return
+    resultado = broker.consultar_transferencia(str(cuenta.alpaca_account_id), t.alpaca_transfer_id)
+    if resultado.tipo != 'OK':
+        _esperar(t, resultado.motivo or 'no se pudo consultar la transferencia')
+        return
+    estado = resultado.referencia or ''
+    t.estado_alpaca = estado[:30]
+    if estado in ESTADOS_LIQUIDADA:
+        t.estado = Transferencia.Estado.COMPLETADA
+        t.ultimo_error = ''
+        t.save()
+        log.info('Transferencia %s liquidada en el broker', t.movimiento_id)
+    elif estado in ESTADOS_FALLIDA:
+        motivo = resultado.motivo or f'el broker marcó la transferencia como {estado}'
+        rechazar(t, motivo, estado)
+    else:
+        t.intentos += 1
+        t.proximo_intento_en = timezone.now() + timedelta(seconds=SEGUIMIENTO_SEGUNDOS)
+        t.save()
+
+
+def compensar_pendientes(_broker=None):
+    """Tarea del trabajador: publica la compensación de todo rechazo que aún no la tenga."""
+    return publicar_rechazos_pendientes()
 
 
 def _publicar_rechazo(t, motivo, codigo):
@@ -120,19 +187,24 @@ def _publicar_rechazo(t, motivo, codigo):
 
 
 def rechazos_sin_publicar():
-    """Transferencias RECHAZADA sin ``TransferenciaRechazada`` en el outbox (anteriores a la compensación)."""
-    publicados = {str(p.get('movimientoId')) for p in
-                  EventoOutbox.objects.filter(tipo=TRANSFERENCIA_RECHAZADA).values_list('payload', flat=True)}
-    return [t for t in Transferencia.objects.filter(estado=Transferencia.Estado.RECHAZADA).order_by('creado_en')
-            if str(t.movimiento_id) not in publicados]
+    """Transferencias RECHAZADA sin ``TransferenciaRechazada`` publicado (anteriores a la compensación)."""
+    return list(Transferencia.objects.filter(estado=Transferencia.Estado.RECHAZADA, rechazo_publicado=False)
+                .order_by('creado_en'))
 
 
 def publicar_rechazos_pendientes():
     """Publica la compensación de los rechazos viejos. Idempotente: cada movimiento una sola vez."""
     publicados = 0
-    for t in rechazos_sin_publicar():
+    for pendiente in rechazos_sin_publicar():
         with transaction.atomic():
+            t = (Transferencia.objects.select_for_update(skip_locked=True)
+                 .filter(pk=pendiente.pk, rechazo_publicado=False).first())
+            if t is None:
+                continue
             _publicar_rechazo(t, t.ultimo_error, 'RECHAZO_PREVIO')
+            t.rechazo_publicado = True
+            t.save(update_fields=['rechazo_publicado', 'actualizado_en'])
+        log.warning('Compensación publicada para el rechazo previo %s (USD %s)', t.movimiento_id, t.monto)
         publicados += 1
     return publicados
 
