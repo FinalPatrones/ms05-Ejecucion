@@ -5,6 +5,7 @@ ResultadoCreacion. Nunca se loguean documento, fecha de nacimiento ni tokens.
 """
 
 import logging
+import re
 import time
 import unicodedata
 from email.utils import parsedate_to_datetime
@@ -59,6 +60,59 @@ def ascii_imprimible(texto):
     return ' '.join(imprimible.split())
 
 
+def alfanumerico_ascii(texto):
+    """Para ``contact.state``, que Alpaca restringe a letras, números y espacios.
+
+    'Bogotá D.C.' → 'Bogota D C', 'Norte de Santander' queda igual (11-nov: la cuenta se
+    rechazó con "state must contain only alphanumeric and space ASCII characters").
+    """
+    if not isinstance(texto, str):
+        return texto
+    return ' '.join(''.join(ch if ch.isalnum() else ' ' for ch in ascii_imprimible(texto)).split())
+
+
+# Campo de Alpaca que nombra el mensaje de rechazo → campo del formulario de ms01 que el
+# usuario corrige. El orden importa: 'street_address' antes que 'address'.
+_CAMPOS_ALPACA = (
+    ('street_address', 'direccion.linea'),
+    ('postal_code', 'direccion.codigoPostal'),
+    ('city', 'direccion.ciudad'),
+    ('state', 'direccion.departamento'),
+    ('given_name', 'nombre'),
+    ('family_name', 'apellido'),
+    ('date_of_birth', 'fechaNacimiento'),
+    ('tax_id', 'numeroDocumento'),
+    ('country_of_citizenship', 'paisCiudadania'),
+    ('country_of_birth', 'paisNacimiento'),
+    ('country_of_tax_residence', 'paisResidenciaFiscal'),
+    ('country', 'direccion.pais'),
+    ('email_address', 'correo'),
+    ('phone_number', 'telefono'),
+)
+# Rechazos que no se arreglan cambiando datos del usuario (mapeo nuestro).
+_RECHAZOS_INTERNOS = ('agreement', 'funding_source', 'disclosures', 'falta el dato obligatorio: acuerdos')
+
+
+def campos_rechazados(motivo):
+    """Campos del usuario que el broker objetó, según el texto del rechazo.
+
+    Devuelve ``(campos, interno)``: ``interno`` es verdadero si el rechazo no depende de
+    los datos del usuario (p. ej. un acuerdo mal mapeado) y lo debe resolver el equipo.
+    """
+    texto = (motivo or '').lower()
+    campos = []
+    for clave, campo in _CAMPOS_ALPACA:
+        if re.search(rf'(?<![a-z_]){clave}(?![a-z_])', texto) and campo not in campos:
+            campos.append(campo)
+            texto = texto.replace(clave, ' ')
+    if 'falta el dato obligatorio:' in (motivo or '') and not campos:
+        faltante = (motivo or '').split(':', 1)[1].strip()
+        campos.append({'nombres': 'nombre', 'apellidos': 'apellido', 'documento': 'numeroDocumento',
+                       'direccion': 'direccion.linea'}.get(faltante.split('.')[0], faltante))
+    interno = any(m in (motivo or '').lower() for m in _RECHAZOS_INTERNOS)
+    return campos, interno
+
+
 def mapear_a_alpaca(datos):
     """Traduce el payload interno de UsuarioRegistrado al cuerpo de POST /v1/accounts."""
     direccion = _requerido(datos, 'direccion')
@@ -73,7 +127,7 @@ def mapear_a_alpaca(datos):
         'country': _requerido(direccion, 'pais'),
     }
     if direccion.get('estado'):
-        contacto['state'] = ascii_imprimible(direccion['estado'])
+        contacto['state'] = alfanumerico_ascii(direccion['estado'])
 
     pais_ciudadania = _requerido(datos, 'paisCiudadania')
     identidad = {
@@ -342,6 +396,18 @@ class AlpacaBrokerOrdenes(AlpacaBrokerCuentas):
         if r.status_code == 429 or r.status_code >= 500:
             return ResultadoOperacion.reintentar(f'el broker respondió {r.status_code}')
         return ResultadoOperacion.rechazado(_motivo_de(r), codigo=str(r.status_code))
+
+    def consultar_transferencia(self, account_id, transfer_id):
+        r, error = self._llamar('GET', f'/v1/accounts/{account_id}/transfers', params={'limit': 100})
+        if error:
+            return error
+        if not r.is_success:
+            return ResultadoOperacion.reintentar(f'consulta de transferencias respondió {r.status_code}')
+        for t in r.json() or []:
+            if str(t.get('id')) == str(transfer_id):
+                return ResultadoOperacion.ok(referencia=str(t.get('status') or '').upper(),
+                                             motivo=t.get('reason') or None)
+        return ResultadoOperacion.reintentar('la transferencia no aparece en el broker')
 
     def _relacion_ach(self, account_id):
         """La relación ACH de la cuenta; si no existe, la crea con la cuenta bancaria ficticia del sandbox."""

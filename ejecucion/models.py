@@ -132,8 +132,9 @@ class Transferencia(models.Model):
 
     class Estado(models.TextChoices):
         PENDIENTE = 'PENDIENTE', 'Por enviar al broker'
-        ENVIADA = 'ENVIADA', 'Aceptada por el broker'
-        RECHAZADA = 'RECHAZADA', 'Rechazada por el broker'
+        ENVIADA = 'ENVIADA', 'Aceptada por el broker; falta que se liquide'
+        COMPLETADA = 'COMPLETADA', 'Liquidada en la cuenta del broker'
+        RECHAZADA = 'RECHAZADA', 'Rechazada, devuelta o cancelada por el broker'
 
     class Direccion(models.TextChoices):
         ENTRADA = 'INCOMING', 'Depósito'
@@ -145,6 +146,10 @@ class Transferencia(models.Model):
     monto = models.DecimalField(max_digits=18, decimal_places=2)
     estado = models.CharField(max_length=10, choices=Estado.choices, default=Estado.PENDIENTE)
     alpaca_transfer_id = models.CharField(max_length=64, blank=True)
+    estado_alpaca = models.CharField(max_length=30, blank=True)
+    # True cuando ya se publicó TransferenciaRechazada (la compensación de ms06); el
+    # trabajador publica las que falten, así un rechazo nunca queda sin revertir.
+    rechazo_publicado = models.BooleanField(default=False)
     intentos = models.PositiveIntegerField(default=0)
     proximo_intento_en = models.DateTimeField(default=timezone.now)
     ultimo_error = models.TextField(blank=True)
