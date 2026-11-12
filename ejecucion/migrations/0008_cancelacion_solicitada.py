@@ -2,7 +2,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [('ejecucion', '0005_reintentar_cuentas_no_ascii')]
+    dependencies = [('ejecucion', '0007_fusion_0006')]
 
     operations = [
         migrations.AddField(

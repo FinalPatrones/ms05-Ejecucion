@@ -5,7 +5,8 @@ En cada vuelta (``--intervalo``, 1 s por defecto):
 1. crea las cuentas PENDIENTE en el broker (HU-08);
 2. envía las órdenes POR_ENVIAR (S4-07);
 3. consulta las órdenes abiertas y publica sus ejecuciones o su cierre;
-4. refleja en el broker los depósitos y retiros de ms06;
+4. refleja en el broker los depósitos y retiros de ms06, sigue las enviadas hasta que se
+   liquidan y publica la compensación de todo rechazo que aún no la tenga;
 5. publica el outbox en inf02 con publisher confirms.
 
 Un solo proceso en vez de uno por tarea: la VPS tiene poca memoria. Si inf02 cae,
@@ -24,7 +25,7 @@ from django.db import close_old_connections
 from ...broker.fabrica import obtener_broker
 from ...mensajeria import rabbit
 from ...servicios.cuentas import procesar_pendientes
-from ...servicios.fondos import procesar_transferencias
+from ...servicios.fondos import compensar_pendientes, procesar_transferencias, seguir_transferencias
 from ...servicios.ordenes import procesar_envios, seguir_ordenes
 from .publicar_outbox import Command as PublicarOutbox
 
@@ -65,7 +66,9 @@ class Command(BaseCommand):
     def vuelta(broker):
         """Un paso de cada tarea; un error en una no detiene las demás."""
         for nombre, tarea in (('cuentas', procesar_pendientes), ('envíos', procesar_envios),
-                              ('seguimiento', seguir_ordenes), ('transferencias', procesar_transferencias)):
+                              ('seguimiento', seguir_ordenes), ('transferencias', procesar_transferencias),
+                              ('liquidación de transferencias', seguir_transferencias),
+                              ('compensaciones', compensar_pendientes)):
             try:
                 hechas = tarea(broker)
                 if hechas:

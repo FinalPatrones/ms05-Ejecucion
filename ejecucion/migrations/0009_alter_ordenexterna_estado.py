@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ejecucion', '0006_cancelacion_solicitada'),
+        ('ejecucion', '0008_cancelacion_solicitada'),
     ]
 
     operations = [

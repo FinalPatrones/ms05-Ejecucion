@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from ..broker.alpaca import campos_rechazados
 from ..broker.puertos import ResultadoCreacion
 from ..identidad.ms01 import DatosNoDisponibles, obtener_datos_broker
 from ..mensajeria.sobre import SobreInvalido, crear_sobre, datos_de
@@ -17,6 +18,8 @@ log = logging.getLogger(__name__)
 
 USUARIO_REGISTRADO = 'UsuarioRegistrado'
 CUENTA_BROKER_CREADA = 'CuentaBrokerCreada'
+DATOS_BROKER_ACTUALIZADOS = 'DatosBrokerActualizados'
+ESTADO_RECHAZADA = 'REJECTED'
 
 
 def registrar_usuario(sobre):
@@ -129,8 +132,10 @@ def _aplicar_resultado(cuenta, resultado):
             # La cuenta del broker ya está asociada a otro usuario (p. ej. mismo correo).
             cuenta.refresh_from_db()
             cuenta.estado = CuentaBroker.Estado.RECHAZADA
-            cuenta.ultimo_error = 'la cuenta del broker ya está asociada a otro usuario'
-            cuenta.save(update_fields=['estado', 'ultimo_error', 'actualizado_en'])
+            cuenta.ultimo_error = 'la cuenta del broker ya está asociada a otro usuario (email_address repetido)'
+            with transaction.atomic():
+                cuenta.save(update_fields=['estado', 'ultimo_error', 'actualizado_en'])
+                _publicar_rechazo(cuenta)
             log.error('Usuario %s: cuenta del broker duplicada; queda RECHAZADA', cuenta.usuario_id)
             return
         log.info('Usuario %s: cuenta creada en el broker (estado %s)', cuenta.usuario_id, cuenta.estado_alpaca)
@@ -138,7 +143,9 @@ def _aplicar_resultado(cuenta, resultado):
     elif resultado.tipo == 'RECHAZADO':
         cuenta.estado = CuentaBroker.Estado.RECHAZADA
         cuenta.ultimo_error = resultado.motivo or 'rechazada por el broker'
-        cuenta.save()
+        with transaction.atomic():
+            cuenta.save()
+            _publicar_rechazo(cuenta)
         log.warning('Usuario %s: el broker rechazó los datos; queda RECHAZADA', cuenta.usuario_id)
 
     else:  # REINTENTAR
@@ -152,3 +159,51 @@ def _aplicar_resultado(cuenta, resultado):
         cuenta.save()
         log.warning('Usuario %s: fallo temporal (%s); intento %s, se reintenta en %ss',
                     cuenta.usuario_id, cuenta.ultimo_error, cuenta.intentos, espera)
+
+
+def _publicar_rechazo(cuenta):
+    """E15 con ``estado: REJECTED``: ms01 lo muestra al usuario y ms08 le avisa que corrija sus datos.
+
+    ``campos`` nombra los campos del formulario de ms01 que el broker objetó; ``interno``
+    indica que el rechazo no depende del usuario (lo corrige el equipo, no el formulario).
+    """
+    campos, interno = campos_rechazados(cuenta.ultimo_error)
+    sobre = crear_sobre(CUENTA_BROKER_CREADA, {
+        'usuarioId': str(cuenta.usuario_id),
+        'cuentaExternaId': None,
+        'estado': ESTADO_RECHAZADA,
+        'motivo': cuenta.ultimo_error[:500],
+        'campos': campos,
+        'interno': interno,
+    })
+    EventoOutbox.objects.create(event_id=sobre['eventId'], tipo=CUENTA_BROKER_CREADA, payload=sobre)
+
+
+def reabrir_cuenta(sobre):
+    """``DatosBrokerActualizados`` (ms01): el usuario corrigió sus datos; se reintenta la cuenta.
+
+    Una cuenta RECHAZADA o PENDIENTE vuelve a PENDIENTE sin datos guardados, para que el
+    trabajador pida a ms01 los nuevos. Una cuenta ACTIVA no cambia (Alpaca ya la aprobó).
+    Devuelve False si el evento estaba repetido.
+    """
+    datos = datos_de(sobre)
+    try:
+        usuario_id = uuid.UUID(str(datos.get('usuarioId')))
+    except ValueError as exc:
+        raise SobreInvalido('datos.usuarioId ausente o no es un UUID') from exc
+    with transaction.atomic():
+        _, nuevo = EventoInbox.objects.get_or_create(event_id=sobre['eventId'], defaults={'tipo': sobre['tipo']})
+        if not nuevo:
+            return False
+        cuenta, _ = CuentaBroker.objects.select_for_update().get_or_create(usuario_id=usuario_id)
+        if cuenta.estado == CuentaBroker.Estado.ACTIVA:
+            log.info('Usuario %s corrigió datos con la cuenta ya activa; no se reabre', usuario_id)
+            return True
+        cuenta.estado = CuentaBroker.Estado.PENDIENTE
+        cuenta.datos_registro = None
+        cuenta.intentos = 0
+        cuenta.ultimo_error = ''
+        cuenta.proximo_intento_en = timezone.now()
+        cuenta.save()
+    log.info('Usuario %s corrigió sus datos: la cuenta se reintenta en el broker', usuario_id)
+    return True
