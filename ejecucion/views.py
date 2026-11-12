@@ -9,8 +9,8 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods
 
 from .broker.fabrica import obtener_broker
-from .servicios.ordenes import _aplicar
 from .models import CuentaBroker, OrdenExterna, Transferencia
+from .servicios.ordenes import _aplicar
 
 
 def _token_interno_valido(request):
@@ -202,7 +202,7 @@ def cancelar_orden(request, orden_id):
             'cancelacionSolicitada': True
         }, status=502)
 
-    estado_broker = resultado.orden.estado
+    estado_en_broker = resultado.orden.estado
 
     with transaction.atomic():
         actual = OrdenExterna.objects.select_for_update().get(pk=orden.pk)
@@ -215,7 +215,7 @@ def cancelar_orden(request, orden_id):
 
     # pending_cancel significa que el broker recibió la solicitud,
     # pero todavía no confirmó la cancelación.
-    if estado_broker == 'pending_cancel':
+    if estado_en_broker == 'pending_cancel':
         return JsonResponse(respuesta, status=202)
 
     return JsonResponse(respuesta, status=200)

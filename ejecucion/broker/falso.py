@@ -70,6 +70,10 @@ class BrokerOrdenesFalso(BrokerCuentasFalso):
         return ResultadoOperacion.ok(orden=OrdenBroker(order_id, o['estado'], str(o['llenada']), precio,
                                                        '2026-11-05T14:31:02Z'))
 
+    def cancelar(self, order_id):
+        """Para las pruebas: la orden se cancela en el broker sin que ms05 lo pida."""
+        self.ordenes[order_id]['estado'] = 'canceled'
+
     def cancelar_orden(self, _account_id, order_id):
         orden = self.ordenes.get(order_id)
         if orden is None:

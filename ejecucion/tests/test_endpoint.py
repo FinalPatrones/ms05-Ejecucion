@@ -1,16 +1,27 @@
 import uuid
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from ejecucion.models import CuentaBroker
 
+TOKEN = 'token-de-prueba'
+INTERNO = {'HTTP_X_INTERNAL_TOKEN': TOKEN}
 
+
+@override_settings(INTERNAL_TOKEN=TOKEN)
 class EstadoCuentaTests(TestCase):
+    def test_sin_token_interno_es_401(self):
+        usuario = uuid.uuid4()
+        CuentaBroker.objects.create(usuario_id=usuario)
+        self.assertEqual(self.client.get(f'/interno/cuentas/{usuario}').status_code, 401)
+        r = self.client.get(f'/interno/cuentas/{usuario}', HTTP_X_INTERNAL_TOKEN='otro')
+        self.assertEqual(r.status_code, 401)
+
     def test_pendiente(self):
         usuario = uuid.uuid4()
         CuentaBroker.objects.create(usuario_id=usuario, intentos=2, ultimo_error='el broker respondió 503')
 
-        r = self.client.get(f'/interno/cuentas/{usuario}')
+        r = self.client.get(f'/interno/cuentas/{usuario}', **INTERNO)
 
         self.assertEqual(r.status_code, 200)
         cuerpo = r.json()
@@ -25,7 +36,7 @@ class EstadoCuentaTests(TestCase):
         CuentaBroker.objects.create(
             usuario_id=usuario, estado=CuentaBroker.Estado.RECHAZADA, ultimo_error='identity.tax_id no es válido')
 
-        cuerpo = self.client.get(f'/interno/cuentas/{usuario}').json()
+        cuerpo = self.client.get(f'/interno/cuentas/{usuario}', **INTERNO).json()
 
         self.assertEqual(cuerpo['estado'], 'RECHAZADA')
         self.assertEqual(cuerpo['motivo'], 'identity.tax_id no es válido')
@@ -35,7 +46,7 @@ class EstadoCuentaTests(TestCase):
         CuentaBroker.objects.create(
             usuario_id=usuario, alpaca_account_id=alpaca, estado=CuentaBroker.Estado.ACTIVA, estado_alpaca='ACTIVE')
 
-        cuerpo = self.client.get(f'/interno/cuentas/{usuario}').json()
+        cuerpo = self.client.get(f'/interno/cuentas/{usuario}', **INTERNO).json()
 
         self.assertEqual(cuerpo['estado'], 'ACTIVA')
         self.assertEqual(cuerpo['estadoBroker'], 'ACTIVE')
@@ -45,12 +56,12 @@ class EstadoCuentaTests(TestCase):
         usuario = uuid.uuid4()
         CuentaBroker.objects.create(usuario_id=usuario, datos_registro={'documento': {'numero': '123-45-6789'}})
 
-        r = self.client.get(f'/interno/cuentas/{usuario}')
+        r = self.client.get(f'/interno/cuentas/{usuario}', **INTERNO)
 
         self.assertNotIn('123-45-6789', r.content.decode())
 
     def test_no_existe(self):
-        r = self.client.get(f'/interno/cuentas/{uuid.uuid4()}')
+        r = self.client.get(f'/interno/cuentas/{uuid.uuid4()}', **INTERNO)
         self.assertEqual(r.status_code, 404)
 
     def test_solo_get(self):
