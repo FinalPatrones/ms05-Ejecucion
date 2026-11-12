@@ -19,12 +19,16 @@ def orden_lista(usuario, cantidad='10', tipo='MARKET', **cambios):
     datos = {
         'ordenId': str(uuid.uuid4()), 'usuarioId': str(usuario), 'mercadoCodigo': 'NASDAQ', 'ticker': 'AAPL',
         'lado': 'COMPRA', 'tipoOrden': tipo, 'cantidad': cantidad, 'moneda': 'USD',
-        'reservaId': str(uuid.uuid4()), 'clientOrderId': None, 'precioLimite': '228.50' if tipo == 'LIMIT' else None,
+        'reservaId': str(uuid.uuid4()), 'clientOrderId': None,
+        'precioLimite': '228.50' if tipo == 'LIMIT' else None, 'precioStop': None,
     }
+    if tipo == 'STOP_LOSS':
+        datos.update(lado='VENTA', precioStop='210.25')
+    if tipo == 'TAKE_PROFIT':
+        datos.update(lado='VENTA', precioLimite='250.00')
     datos.update(cambios)
     # Así llega por inf02: sobre plano leído con leer_sobre.
     return leer_sobre(serializar(crear_sobre('OrdenLista', datos)))
-
 
 def eventos(tipo):
     return [e.payload for e in EventoOutbox.objects.filter(tipo=tipo).order_by('creado_en')]
@@ -55,6 +59,43 @@ class OrdenesTests(TestCase):
             registrar_orden_lista(orden_lista(self.usuario, lado='OTRO'))
         with self.assertRaises(SobreInvalido):
             registrar_orden_lista(orden_lista(self.usuario, cantidad='diez'))
+
+    def test_registra_stop_loss_y_take_profit(self):
+        registrar_orden_lista(orden_lista(self.usuario, tipo='STOP_LOSS'))
+        registrar_orden_lista(orden_lista(self.usuario, tipo='TAKE_PROFIT'))
+        sl = OrdenExterna.objects.get(tipo_orden='STOP_LOSS')
+        tp = OrdenExterna.objects.get(tipo_orden='TAKE_PROFIT')
+        self.assertEqual((sl.precio_stop, sl.precio_limite), (Decimal('210.25'), None))
+        self.assertEqual((tp.precio_limite, tp.precio_stop), (Decimal('250'), None))
+
+    def test_rechaza_condicionales_mal_armadas(self):
+        casos = [
+            orden_lista(self.usuario, tipo='STOP_LOSS', lado='COMPRA'),
+            orden_lista(self.usuario, tipo='TAKE_PROFIT', lado='COMPRA'),
+            orden_lista(self.usuario, tipo='STOP_LOSS', precioStop=None),
+            orden_lista(self.usuario, tipo='STOP_LOSS', precioLimite='250'),
+            orden_lista(self.usuario, tipo='TAKE_PROFIT', precioLimite=None),
+            orden_lista(self.usuario, tipo='TAKE_PROFIT', precioStop='200'),
+            orden_lista(self.usuario, tipo='TRAILING_STOP'),
+        ]
+        for sobre in casos:
+            with self.subTest(tipo=sobre['datos']['tipoOrden']), self.assertRaises(SobreInvalido):
+                registrar_orden_lista(sobre)
+        self.assertEqual(OrdenExterna.objects.count(), 0)
+
+    def test_condicionales_llegan_al_broker_y_su_ejecucion_se_publica(self):
+        for tipo in ('STOP_LOSS', 'TAKE_PROFIT'):
+            with self.subTest(tipo=tipo):
+                OrdenExterna.objects.all().delete()
+                EventoOutbox.objects.all().delete()
+                registrar_orden_lista(orden_lista(self.usuario, cantidad='4', tipo=tipo))
+                broker = BrokerOrdenesFalso(precio='209.80')
+                procesar_envios(broker)
+                self.assertEqual(broker.enviadas[0]['tipoOrden'], tipo)
+                seguir_ordenes(broker)
+                ejecutada = eventos('OrdenEjecutada')
+                self.assertEqual((len(ejecutada), ejecutada[0]['tipoOrden']), (1, tipo))
+                self.assertEqual(OrdenExterna.objects.get().estado, OrdenExterna.Estado.EJECUTADA)
 
     def test_el_consumidor_enruta_orden_lista_y_fondos(self):
         canal = mock.Mock()

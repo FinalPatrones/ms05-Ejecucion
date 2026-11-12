@@ -108,6 +108,7 @@ class OrdenExterna(models.Model):
     tipo_orden = models.CharField(max_length=20)
     cantidad = models.DecimalField(max_digits=18, decimal_places=6)
     precio_limite = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True)
+    precio_stop = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True)
     estado = models.CharField(max_length=12, choices=Estado.choices, default=Estado.POR_ENVIAR)
     alpaca_order_id = models.CharField(max_length=64, blank=True)
     estado_alpaca = models.CharField(max_length=30, blank=True)

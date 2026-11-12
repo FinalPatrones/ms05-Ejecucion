@@ -7,6 +7,7 @@ ResultadoCreacion. Nunca se loguean documento, fecha de nacimiento ni tokens.
 import logging
 import time
 import unicodedata
+from decimal import Decimal
 from email.utils import parsedate_to_datetime
 
 import httpx
@@ -29,6 +30,10 @@ class DatosIncompletos(ValueError):
 
 class ErrorAutenticacion(Exception):
     """No se pudo obtener el token OAuth2. Es un problema nuestro, no del usuario."""
+
+
+class TipoOrdenNoSoportada(ValueError):
+    """La orden no cumple el contrato soportado por el adaptador."""
 
 
 def _requerido(datos, *ruta):
@@ -261,17 +266,33 @@ def _orden_de(cuerpo):
 
 
 def cuerpo_orden(orden):
-    """Traduce la orden interna (OrdenLista) al cuerpo de POST /v1/trading/accounts/{id}/orders."""
+    """Traduce la orden interna a una orden soportada por Alpaca."""
+    tipo = orden.get('tipoOrden')
+    lado = orden.get('lado')
+    if tipo not in ('MARKET', 'LIMIT', 'STOP_LOSS', 'TAKE_PROFIT'):
+        raise TipoOrdenNoSoportada(f'tipo de orden no soportado: {tipo}')
+    if tipo in ('STOP_LOSS', 'TAKE_PROFIT') and lado != 'VENTA':
+        raise TipoOrdenNoSoportada('las órdenes condicionales solo pueden ser de venta')
+    if tipo == 'STOP_LOSS':
+        if not orden.get('precioStop') or Decimal(str(orden['precioStop'])) <= 0:
+            raise TipoOrdenNoSoportada('STOP_LOSS requiere precioStop')
+        tipo_alpaca = 'stop'
+    elif tipo in ('LIMIT', 'TAKE_PROFIT'):
+        if not orden.get('precioLimite') or Decimal(str(orden['precioLimite'])) <= 0:
+            raise TipoOrdenNoSoportada(f'{tipo} requiere precioLimite')
+        tipo_alpaca = 'limit'
+    else:
+        tipo_alpaca = 'market'
     cuerpo = {
-        'symbol': orden['ticker'],
-        'qty': str(orden['cantidad']),
-        'side': 'buy' if orden['lado'] == 'COMPRA' else 'sell',
-        'type': 'limit' if orden['tipoOrden'] == 'LIMIT' else 'market',
-        'time_in_force': 'day',
+        'symbol': orden['ticker'], 'qty': str(orden['cantidad']),
+        'side': 'buy' if lado == 'COMPRA' else 'sell', 'type': tipo_alpaca,
+        'time_in_force': 'gtc' if tipo in ('STOP_LOSS', 'TAKE_PROFIT') else 'day',
         'client_order_id': str(orden['ordenId']),
     }
-    if cuerpo['type'] == 'limit':
+    if tipo in ('LIMIT', 'TAKE_PROFIT'):
         cuerpo['limit_price'] = str(orden['precioLimite'])
+    if tipo == 'STOP_LOSS':
+        cuerpo['stop_price'] = str(orden['precioStop'])
     return cuerpo
 
 
@@ -288,7 +309,10 @@ class AlpacaBrokerOrdenes(AlpacaBrokerCuentas):
             return None, ResultadoOperacion.reintentar(f'error de red con el broker ({type(exc).__name__})')
 
     def enviar_orden(self, account_id, orden):
-        cuerpo = cuerpo_orden(orden)
+        try:
+            cuerpo = cuerpo_orden(orden)
+        except TipoOrdenNoSoportada as exc:
+            return ResultadoOperacion.rechazado(str(exc), codigo='TIPO_NO_SOPORTADO')
         r, error = self._llamar('POST', f'/v1/trading/accounts/{account_id}/orders', json=cuerpo)
         if error:
             return error
