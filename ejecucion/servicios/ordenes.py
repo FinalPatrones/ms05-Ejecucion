@@ -32,8 +32,9 @@ ORDEN_LISTA = 'OrdenLista'
 ORDEN_EJECUTADA = 'OrdenEjecutada'
 ORDEN_EJECUCION_PARCIAL = 'OrdenEjecucionParcial'
 ORDEN_RECHAZADA = 'OrdenRechazada'
-ESTADOS_FINALES_SIN_LLENAR = ('canceled', 'expired', 'rejected', 'done_for_day', 'stopped', 'suspended')
+ESTADOS_FINALES_SIN_LLENAR = ('canceled', 'expired', 'rejected', 'done_for_day', 'suspended')
 CUATRO_DECIMALES = Decimal('0.0001')
+TIPOS_ORDEN = ('MARKET', 'LIMIT', 'STOP_LOSS', 'TAKE_PROFIT')
 
 
 def _decimal(valor, campo):
@@ -60,7 +61,7 @@ def registrar_orden_lista(sobre):
     d = datos_de(sobre)
     lado = d.get('lado')
     tipo = d.get('tipoOrden')
-    if lado not in ('COMPRA', 'VENTA') or tipo not in ('MARKET', 'LIMIT') or not d.get('ticker'):
+    if lado not in ('COMPRA', 'VENTA') or tipo not in TIPOS_ORDEN or not d.get('ticker'):
         raise SobreInvalido('lado, tipoOrden o ticker fuera del contrato')
     campos = {
         'usuario_id': _uuid(d.get('usuarioId'), 'usuarioId'),
@@ -70,8 +71,19 @@ def registrar_orden_lista(sobre):
         'lado': lado,
         'tipo_orden': tipo,
         'cantidad': _decimal(d.get('cantidad'), 'cantidad'),
-        'precio_limite': _decimal(d['precioLimite'], 'precioLimite') if tipo == 'LIMIT' else None,
+        'precio_limite': _decimal(d['precioLimite'], 'precioLimite') if d.get('precioLimite') is not None else None,
+        'precio_stop': _decimal(d['precioStop'], 'precioStop') if d.get('precioStop') is not None else None,
     }
+    if tipo in ('STOP_LOSS', 'TAKE_PROFIT') and lado != 'VENTA':
+        raise SobreInvalido('las órdenes condicionales solo pueden ser de venta')
+    if tipo in ('LIMIT', 'TAKE_PROFIT') and (campos['precio_limite'] is None or campos['precio_limite'] <= 0):
+        raise SobreInvalido('precioLimite obligatorio para este tipo de orden')
+    if tipo == 'STOP_LOSS' and (campos['precio_stop'] is None or campos['precio_stop'] <= 0):
+        raise SobreInvalido('precioStop obligatorio para STOP_LOSS')
+    if tipo in ('MARKET', 'LIMIT', 'TAKE_PROFIT') and campos['precio_stop'] is not None:
+        raise SobreInvalido('precioStop no aplica a este tipo de orden')
+    if tipo in ('MARKET', 'STOP_LOSS') and campos['precio_limite'] is not None:
+        raise SobreInvalido('precioLimite no aplica a este tipo de orden')
     orden_id = _uuid(d.get('ordenId'), 'ordenId')
     with transaction.atomic():
         _, nuevo = EventoInbox.objects.get_or_create(event_id=sobre['eventId'], defaults={'tipo': sobre['tipo']})
@@ -92,6 +104,8 @@ def _datos_comunes(orden):
         'lado': orden.lado,
         'tipoOrden': orden.tipo_orden,
         'cantidad': _texto(orden.cantidad),
+        'precioLimite': _texto(orden.precio_limite) if orden.precio_limite is not None else None,
+        'precioStop': _texto(orden.precio_stop) if orden.precio_stop is not None else None,
         'moneda': 'USD',
         'reservaId': str(orden.reserva_id) if orden.reserva_id else None,
     }
@@ -186,6 +200,7 @@ def _enviar(orden, broker):
         'ordenId': str(orden.orden_id), 'ticker': orden.ticker, 'lado': orden.lado,
         'tipoOrden': orden.tipo_orden, 'cantidad': _texto(orden.cantidad),
         'precioLimite': _texto(orden.precio_limite) if orden.precio_limite is not None else None,
+        'precioStop': _texto(orden.precio_stop) if orden.precio_stop is not None else None,
     })
     if resultado.tipo == 'OK':
         orden.alpaca_order_id = resultado.orden.order_id

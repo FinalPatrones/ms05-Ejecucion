@@ -4,13 +4,14 @@ import httpx
 import respx
 from django.test import SimpleTestCase
 
-from ejecucion.broker.alpaca import AlpacaBrokerOrdenes, cuerpo_orden
+from ejecucion.broker.alpaca import AlpacaBrokerOrdenes, TipoOrdenNoSoportada, cuerpo_orden
 
 BASE = 'https://broker-api.sandbox.alpaca.markets'
 TOKEN_URL = 'https://auth.sandbox.alpaca.markets/oauth2/token'
 CUENTA = 'b9b19618-22dd-4e80-8432-fc9e1ba0b27d'
 ORDEN = {'ordenId': 'c3a1e7d2-2222-4f0b-8c1a-7e6d5c4b3a29', 'ticker': 'AAPL', 'lado': 'COMPRA',
          'tipoOrden': 'LIMIT', 'cantidad': '10', 'precioLimite': '228.5'}
+VENTA = {'ordenId': 'd4b2f8e3-3333-4a1c-9d2b-8f7e6d5c4b3a', 'ticker': 'AAPL', 'lado': 'VENTA', 'cantidad': '5'}
 RESPUESTA = {'id': 'o-1', 'status': 'partially_filled', 'filled_qty': '4', 'filled_avg_price': '228.41',
              'filled_at': None, 'updated_at': '2026-11-05T14:31:02Z'}
 
@@ -68,6 +69,34 @@ class AlpacaOrdenesTests(SimpleTestCase):
         self.assertEqual((r.tipo, r.referencia), ('OK', 'tr-1'))
         self.assertTrue(crear.called)
         self.assertEqual(json.loads(transfer.calls.last.request.content)['relationship_id'], 'rel-1')
+
+    def test_stop_loss_es_una_orden_stop(self):
+        c = cuerpo_orden({**VENTA, 'tipoOrden': 'STOP_LOSS', 'precioStop': '210.25'})
+        self.assertEqual((c['side'], c['type'], c['stop_price']), ('sell', 'stop', '210.25'))
+        self.assertNotIn('limit_price', c)
+
+    def test_take_profit_es_una_orden_limit_de_venta(self):
+        c = cuerpo_orden({**VENTA, 'tipoOrden': 'TAKE_PROFIT', 'precioLimite': '250'})
+        self.assertEqual((c['side'], c['type'], c['limit_price']), ('sell', 'limit', '250'))
+        self.assertNotIn('stop_price', c)
+
+    def test_ordenes_mal_armadas_no_se_traducen(self):
+        casos = [
+            {**VENTA, 'tipoOrden': 'STOP_LOSS'},
+            {**VENTA, 'tipoOrden': 'TAKE_PROFIT'},
+            {**VENTA, 'lado': 'COMPRA', 'tipoOrden': 'STOP_LOSS', 'precioStop': '200'},
+            {**VENTA, 'lado': 'COMPRA', 'tipoOrden': 'TAKE_PROFIT', 'precioLimite': '250'},
+            {**VENTA, 'tipoOrden': 'TRAILING_STOP'},
+        ]
+        for orden in casos:
+            with self.subTest(orden=orden), self.assertRaises(TipoOrdenNoSoportada):
+                cuerpo_orden(orden)
+
+    def test_orden_mal_armada_se_rechaza_sin_llamar_al_broker(self):
+        ruta = self.http.post(self.ruta).respond(200, json=RESPUESTA)
+        r = self.broker.enviar_orden(CUENTA, {**VENTA, 'tipoOrden': 'STOP_LOSS'})
+        self.assertEqual((r.tipo, r.codigo), ('RECHAZADO', 'TIPO_NO_SOPORTADO'))
+        self.assertFalse(ruta.called)
 
     def test_transferencia_reutiliza_la_relacion_y_traduce_errores(self):
         self.http.get(f'{BASE}/v1/accounts/{CUENTA}/ach_relationships').respond(

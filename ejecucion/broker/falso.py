@@ -41,9 +41,11 @@ class BrokerOrdenesFalso(BrokerCuentasFalso):
         self.parcial = parcial
         self.precio = Decimal(precio)
         self.ordenes = {}
+        self.enviadas = []
         self.transferencias = []
 
     def enviar_orden(self, _account_id, orden):
+        self.enviadas.append(dict(orden))
         if self.modo_orden == 'rechazo':
             return ResultadoOperacion.rechazado('insufficient buying power', codigo='403')
         if self.modo_orden == '5xx':
