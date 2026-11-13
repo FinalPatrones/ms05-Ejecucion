@@ -1,32 +1,18 @@
-import secrets
-
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Count
 from django.http import JsonResponse
 from django.utils import timezone
-from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods
 
 from .broker.fabrica import obtener_broker
+from .interno import token_valido
 from .models import CuentaBroker, OrdenExterna, Transferencia
 from .servicios.ordenes import _aplicar
 
 
-def _token_interno_valido(request):
-    """Valida que la solicitud provenga de otro servicio backend."""
-    token_configurado = getattr(settings, 'INTERNAL_TOKEN', '')
-    token_recibido = request.headers.get('X-Internal-Token', '')
-
-    return bool(
-        token_configurado
-        and token_recibido
-        and secrets.compare_digest(token_configurado, token_recibido)
-    )
-
-
 def _requiere_token_interno(request):
-    if not _token_interno_valido(request):
+    if not token_valido(request):
         return JsonResponse(
             {'detail': 'No autorizado'},
             status=401
@@ -125,10 +111,13 @@ def _respuesta_orden(orden):
     }
 
 
-@csrf_exempt
 @require_http_methods(['POST'])
 def cancelar_orden(request, orden_id):
-    """Solicita al broker cancelar una orden o su remanente."""
+    """Solicita al broker cancelar una orden o su remanente.
+
+    POST sin cookies, autenticado con X-Internal-Token: el CSRF lo resuelve
+    ejecucion.interno.CsrfServicioInterno, no un csrf_exempt.
+    """
     error = _requiere_token_interno(request)
     if error:
         return error
