@@ -27,3 +27,8 @@ Estados: `[ ]` pendiente · `[~]` en curso · `[x]` hecho (con fecha).
 - [x] Comando `trabajador` (cuentas, órdenes, transferencias y outbox).
 - [x] `make calidad`: compileall, Ruff, Pylint, 62 pruebas, cobertura 83 %.
 - [ ] Flujo SSE `trade_updates`, conciliación y cancelación en el broker (S5).
+
+## S5
+
+- [x] S5-05 · Órdenes Stop Loss y Take Profit como órdenes nativas implementadas y probadas con pruebas unitarias.
+- [ ] S5-05 · Prueba en el sandbox de Alpaca: confirmar que acepta órdenes de venta stop y limit con `time_in_force=gtc`, que el estado `stopped` no libera la reserva antes de tiempo y que la ejecución actualiza la orden. ms04 y ms05 deben desplegarse juntos.
