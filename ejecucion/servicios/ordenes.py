@@ -34,6 +34,7 @@ ORDEN_EJECUCION_PARCIAL = 'OrdenEjecucionParcial'
 ORDEN_RECHAZADA = 'OrdenRechazada'
 ESTADOS_FINALES_SIN_LLENAR = ('canceled', 'expired', 'rejected', 'done_for_day', 'suspended')
 CUATRO_DECIMALES = Decimal('0.0001')
+CANCELACION_BROKER_CONFIRMADA = 'CancelacionBrokerConfirmada'
 TIPOS_ORDEN = ('MARKET', 'LIMIT', 'STOP_LOSS', 'TAKE_PROFIT')
 
 
@@ -238,32 +239,125 @@ def seguir_ordenes(broker, lote=50):
 
 def _aplicar(orden, estado):
     """Publica lo nuevo de la orden en el broker. Devuelve True si hubo cambios."""
+
     acumulada = Decimal(estado.cantidad_ejecutada or '0')
     cambio = False
-    if acumulada > orden.cantidad_ejecutada and estado.precio_promedio:
+
+    abierta = orden.estado in OrdenExterna.ABIERTAS
+    cancelada = orden.estado == OrdenExterna.Estado.CANCELADA
+
+    # Solo se aceptan nuevas ejecuciones para órdenes abiertas
+    # o canceladas, porque estas últimas pueden recibir fills tardíos.
+    if (
+        acumulada > orden.cantidad_ejecutada
+        and estado.precio_promedio
+        and (abierta or cancelada)
+    ):
         delta = acumulada - orden.cantidad_ejecutada
+
         valor = acumulada * Decimal(estado.precio_promedio)
-        precio = ((valor - orden.valor_ejecutado) / delta).quantize(CUATRO_DECIMALES, ROUND_HALF_UP)
+
+        precio = (
+            (valor - orden.valor_ejecutado) / delta
+        ).quantize(CUATRO_DECIMALES, ROUND_HALF_UP)
+
         completa = acumulada >= orden.cantidad
+
         orden.cantidad_ejecutada = acumulada
         orden.valor_ejecutado = valor
-        orden.estado = OrdenExterna.Estado.EJECUTADA if completa else OrdenExterna.Estado.PARCIAL
+
+        # Una orden cancelada conserva su estado terminal,
+        # aunque lleguen ejecuciones tardías.
+        if abierta:
+            orden.estado = (
+                OrdenExterna.Estado.EJECUTADA
+                if completa
+                else OrdenExterna.Estado.PARCIAL
+            )
+
         datos = _datos_comunes(orden)
+
         datos.update({
             'ejecucionId': f'{estado.order_id}:{_texto(acumulada)}',
             'cantidadEjecutada': _texto(delta),
             'precioEjecucion': _texto(precio),
             'cantidadAcumulada': _texto(acumulada),
-            'cantidadPendiente': _texto(max(orden.cantidad - acumulada, Decimal('0'))),
+            'cantidadPendiente': _texto(
+                max(orden.cantidad - acumulada, Decimal('0'))
+            ),
             'ejecutadaEn': estado.actualizada_en or timezone.now().isoformat(),
             'ordenExternaId': estado.order_id,
         })
-        _publicar(ORDEN_EJECUTADA if completa else ORDEN_EJECUCION_PARCIAL, datos)
-        log.info('Orden %s: ejecutadas %s de %s a %s', orden.orden_id, acumulada, orden.cantidad, precio)
+
+        # Si la orden ya estaba cancelada, el fill tardío no debe
+        # generar OrdenEjecutada ni cambiar su estado.
+        if cancelada:
+            tipo_evento = ORDEN_EJECUCION_PARCIAL
+        else:
+            tipo_evento = (
+                ORDEN_EJECUTADA
+                if completa
+                else ORDEN_EJECUCION_PARCIAL
+            )
+
+        _publicar(tipo_evento, datos)
+
+        log.info(
+            'Orden %s: ejecutadas %s de %s a %s',
+            orden.orden_id,
+            acumulada,
+            orden.cantidad,
+            precio
+        )
+
         cambio = True
+
     orden.estado_alpaca = estado.estado
-    if orden.estado in OrdenExterna.ABIERTAS and estado.estado in ESTADOS_FINALES_SIN_LLENAR:
-        _rechazar(orden, 'BROKER', f'Orden {estado.estado} en el broker', estado.estado)
+
+    # La cancelación solo se procesa si la orden sigue abierta.
+    # Al cambiarla a CANCELADA, las siguientes consultas no volverán
+    # a publicar CancelacionBrokerConfirmada.
+    if (
+        orden.estado in OrdenExterna.ABIERTAS
+        and estado.estado in ESTADOS_FINALES_SIN_LLENAR
+    ):
+        if estado.estado == 'canceled' and orden.cancelacion_solicitada:
+            orden.estado = OrdenExterna.Estado.CANCELADA
+
+            orden.save()
+
+            _publicar(CANCELACION_BROKER_CONFIRMADA, {
+                'ordenId': str(orden.orden_id),
+                'usuarioId': str(orden.usuario_id),
+                'cantidadEjecutada': _texto(orden.cantidad_ejecutada),
+                'cantidadPendiente': _texto(
+                    max(
+                        orden.cantidad - orden.cantidad_ejecutada,
+                        Decimal('0')
+                    )
+                ),
+                'fechaConfirmacion': (
+                    estado.actualizada_en
+                    or timezone.now().isoformat()
+                ),
+            })
+
+            log.info(
+                'Orden %s: cancelación confirmada por el broker',
+                orden.orden_id
+            )
+
+            return True
+
+        _rechazar(
+            orden,
+            'BROKER',
+            f'Orden {estado.estado} en el broker',
+            estado.estado
+        )
+
         return True
+
     orden.save()
+
     return cambio

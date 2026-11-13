@@ -47,6 +47,8 @@ MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
+    # /interno/* con X-Internal-Token válido no lleva cookie ni token CSRF (ejecucion/interno.py).
+    'ejecucion.interno.CsrfServicioInterno',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
@@ -166,6 +168,9 @@ ALPACA_TOKEN_URL = os.environ.get('ALPACA_TOKEN_URL') or 'https://authx.sandbox.
 ALPACA_CLIENT_ID = os.environ.get('ALPACA_CLIENT_ID', '')
 ALPACA_CLIENT_SECRET = os.environ.get('ALPACA_CLIENT_SECRET', '')
 ALPACA_TIMEOUT_SEGUNDOS = float(os.environ.get('ALPACA_TIMEOUT_SEGUNDOS', '10'))
+
+# Secreto compartido con ms04 para proteger los endpoints /interno/*.
+INTERNAL_TOKEN = os.environ.get('INTERNAL_TOKEN', '')
 
 # 'alpaca' usa el adaptador real; 'falso' simula al broker (pruebas y desarrollo).
 BROKER_CUENTAS_BACKEND = os.environ.get('BROKER_CUENTAS_BACKEND', 'alpaca')

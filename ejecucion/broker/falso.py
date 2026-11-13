@@ -71,7 +71,19 @@ class BrokerOrdenesFalso(BrokerCuentasFalso):
                                                        '2026-11-05T14:31:02Z'))
 
     def cancelar(self, order_id):
+        """Para las pruebas: la orden se cancela en el broker sin que ms05 lo pida."""
         self.ordenes[order_id]['estado'] = 'canceled'
+
+    def cancelar_orden(self, _account_id, order_id):
+        orden = self.ordenes.get(order_id)
+        if orden is None:
+            return ResultadoOperacion.rechazado('orden no encontrada en el broker', codigo='404')
+        if orden['estado'] in ('canceled', 'filled'):
+            return ResultadoOperacion.ok(orden=OrdenBroker(order_id, orden['estado'], str(orden['llenada']),
+                str(self.precio) if orden['llenada'] else None))
+        orden['estado'] = 'canceled'
+        return ResultadoOperacion.ok(orden=OrdenBroker(order_id, 'canceled', str(orden['llenada']),
+            str(self.precio) if orden['llenada'] else None))
 
     estado_de_cuentas = 'ACTIVE'
 

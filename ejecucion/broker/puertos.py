@@ -90,8 +90,8 @@ class BrokerOrdenes(Protocol):
         """Envía la orden (``client_order_id`` = ID de ms04). Idempotente."""
         ...
 
-    def consultar_orden(self, account_id: str, order_id: str) -> ResultadoOperacion:
-        """Estado actual de la orden en el broker."""
+    def cancelar_orden(self, account_id: str, order_id: str) -> ResultadoOperacion:
+        """Solicita la cancelación y devuelve el estado real conocido del broker."""
         ...
 
     def estado_cuenta(self, account_id: str) -> str | None:

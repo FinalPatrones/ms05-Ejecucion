@@ -391,6 +391,26 @@ class AlpacaBrokerOrdenes(AlpacaBrokerCuentas):
             return ResultadoOperacion.ok(orden=_orden_de(r.json()))
         return ResultadoOperacion.rechazado(_motivo_de(original), codigo=str(original.status_code))
 
+    def cancelar_orden(self, account_id, order_id):
+        r, error = self._llamar('DELETE', f'/v1/trading/accounts/{account_id}/orders/{order_id}')
+        if error:
+            return error
+        if r.status_code == 404:
+            return ResultadoOperacion.rechazado('orden no encontrada en el broker', codigo='404')
+        if r.status_code == 204:
+            ultimo = None
+            for _ in range(5):
+                ultimo = self.consultar_orden(account_id, order_id)
+                if ultimo.tipo != 'OK' or ultimo.orden.estado != 'pending_cancel':
+                    return ultimo
+                time.sleep(0.2)
+            return ultimo
+        if r.is_success:
+            return ResultadoOperacion.ok(orden=_orden_de(r.json()))
+        if r.status_code == 429 or r.status_code >= 500:
+            return ResultadoOperacion.reintentar(f'cancelación respondió {r.status_code}')
+        return ResultadoOperacion.rechazado(_motivo_de(r), codigo=str(r.status_code))
+
     def consultar_orden(self, account_id, order_id):
         r, error = self._llamar('GET', f'/v1/trading/accounts/{account_id}/orders/{order_id}')
         if error:
