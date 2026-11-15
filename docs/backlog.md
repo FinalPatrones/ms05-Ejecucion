@@ -6,6 +6,7 @@ Estados: `[ ]` pendiente · `[~]` en curso · `[x]` hecho (con fecha).
 
 ## Hecho
 
+- [x] 15-nov · `comisionistaId` de `OrdenLista` se guarda en la orden (migración 0010) y viaja en `OrdenEjecutada`/`OrdenEjecucionParcial`, para que ms06 divida la comisión de las órdenes firmadas por un comisionista. Rama `feat/ms05/ejecucion/comisionista-en-ejecucion`.
 - [x] 12-nov · Rechazos de cuenta con aviso y corrección: `CuentaBrokerCreada` con `estado: REJECTED`, `motivo`, `campos` e `interno`; `DatosBrokerActualizados` (E34) reabre la cuenta. No se envía `HABEAS_DATOS` a Alpaca y `state` queda sin puntuación. La migración 0006 reabre las 3 cuentas rechazadas por esos errores. Rama `fix/ms05/cuentas/rechazos-y-sincronizacion-de-fondos`. Apunte `2026-11-12-rechazos-y-sincronizacion.md`.
 - [x] 12-nov · Sincronización automática de montos: el trabajador sigue las transferencias ENVIADA hasta COMPLETE (COMPLETADA) o las compensa si Alpaca las devuelve, rechaza o cancela, y publica solo la compensación de todo rechazo sin `TransferenciaRechazada` (sin correr `compensar_transferencias`).
 - [x] 09-nov · Compensación de fondos: un rechazo de Alpaca (o la cuenta RECHAZADA) deja la transferencia RECHAZADA y publica `TransferenciaRechazada` (E33); sin reintentos infinitos. Comando `compensar_transferencias` para los rechazos anteriores. Rama `fix/ms05/fondos/rechazo-de-transferencias`. Apunte `2026-11-09-compensacion-de-fondos.md`.

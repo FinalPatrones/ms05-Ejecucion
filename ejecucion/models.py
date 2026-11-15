@@ -103,6 +103,9 @@ class OrdenExterna(models.Model):
     orden_id = models.UUIDField(unique=True)
     usuario_id = models.UUIDField()
     reserva_id = models.UUIDField(null=True, blank=True)
+    # Comisionista que firmó la orden (escenario 6); viaja en OrdenEjecutada para que ms06
+    # divida la comisión.
+    comisionista_id = models.UUIDField(null=True, blank=True)
     mercado_codigo = models.CharField(max_length=10, blank=True)
     ticker = models.CharField(max_length=12)
     lado = models.CharField(max_length=10)

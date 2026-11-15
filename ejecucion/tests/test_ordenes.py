@@ -136,6 +136,17 @@ class OrdenesTests(TestCase):
         # Ya no está abierta: no se vuelve a consultar.
         self.assertEqual(seguir_ordenes(broker), 0)
 
+    def test_la_ejecucion_conserva_el_comisionista_que_firmo(self):
+        comisionista = uuid.uuid4()
+        registrar_orden_lista(orden_lista(self.usuario, comisionistaId=str(comisionista)))
+        self.assertEqual(OrdenExterna.objects.get().comisionista_id, comisionista)
+        broker = BrokerOrdenesFalso(precio='200.00')
+        procesar_envios(broker)
+        seguir_ordenes(broker)
+        self.assertEqual(eventos('OrdenEjecutada')[0]['comisionistaId'], str(comisionista))
+        with self.assertRaises(SobreInvalido):
+            registrar_orden_lista(orden_lista(self.usuario, comisionistaId='no-es-uuid'))
+
     def test_rechazo_del_broker(self):
         registrar_orden_lista(orden_lista(self.usuario))
         procesar_envios(BrokerOrdenesFalso(modo_orden='rechazo'))

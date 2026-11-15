@@ -67,6 +67,7 @@ def registrar_orden_lista(sobre):
     campos = {
         'usuario_id': _uuid(d.get('usuarioId'), 'usuarioId'),
         'reserva_id': _uuid(d.get('reservaId'), 'reservaId', opcional=True),
+        'comisionista_id': _uuid(d.get('comisionistaId'), 'comisionistaId', opcional=True),
         'mercado_codigo': d.get('mercadoCodigo') or '',
         'ticker': d['ticker'],
         'lado': lado,
@@ -99,7 +100,7 @@ def _datos_comunes(orden):
     return {
         'ordenId': str(orden.orden_id),
         'usuarioId': str(orden.usuario_id),
-        'comisionistaId': None,
+        'comisionistaId': str(orden.comisionista_id) if orden.comisionista_id else None,
         'mercadoCodigo': orden.mercado_codigo,
         'ticker': orden.ticker,
         'lado': orden.lado,
