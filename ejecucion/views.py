@@ -5,10 +5,12 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
-from .broker.fabrica import obtener_broker
+from .broker.fabrica import adaptar_broker, backend_configurado, obtener_broker
+from .dominio.estados import EstadoEjecucion
 from .interno import token_valido
 from .models import CuentaBroker, OrdenExterna, Transferencia
 from .servicios.ordenes import _aplicar
+from .servicios.servicio_ejecucion import ServicioEjecucion
 
 
 def _requiere_token_interno(request):
@@ -70,7 +72,7 @@ def estado_externo(request, orden_id):
             'detail': 'orden aún no disponible en el broker'
         }, status=409)
 
-    resultado = obtener_broker().consultar_orden(
+    resultado = ServicioEjecucion(adaptar_broker(obtener_broker())).consultar_estado(
         str(cuenta.alpaca_account_id),
         orden.alpaca_order_id
     )
@@ -156,7 +158,7 @@ def cancelar_orden(request, orden_id):
 
     # La solicitud puede llegar al broker aunque se pierda la respuesta.
     # Por eso, ante un error temporal no se elimina cancelacion_solicitada.
-    resultado = obtener_broker().cancelar_orden(
+    resultado = ServicioEjecucion(adaptar_broker(obtener_broker())).cancelar_orden(
         str(cuenta.alpaca_account_id),
         orden.alpaca_order_id
     )
@@ -202,9 +204,9 @@ def cancelar_orden(request, orden_id):
 
         respuesta = _respuesta_orden(actual)
 
-    # pending_cancel significa que el broker recibió la solicitud,
+    # La cancelación pendiente significa que el broker recibió la solicitud,
     # pero todavía no confirmó la cancelación.
-    if estado_en_broker == 'pending_cancel':
+    if estado_en_broker == EstadoEjecucion.CANCELACION_PENDIENTE:
         return JsonResponse(respuesta, status=202)
 
     return JsonResponse(respuesta, status=200)
@@ -234,12 +236,11 @@ def estado_broker(request):
 
     conectado, latencia, detalle = False, None, 'credenciales no configuradas'
 
-    if settings.BROKER_CUENTAS_BACKEND == 'falso':
+    if backend_configurado() in ('falso', 'simulado'):
         conectado, latencia, detalle = True, 0, 'broker simulado'
 
     elif configurado:
-        from .broker.alpaca import sondear
-        conectado, latencia, detalle = sondear(obtener_broker())
+        conectado, latencia, detalle = obtener_broker().diagnosticar()
 
     return JsonResponse({
         'proveedor': 'Alpaca Broker API',
