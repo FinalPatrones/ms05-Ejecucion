@@ -174,6 +174,8 @@ INTERNAL_TOKEN = os.environ.get('INTERNAL_TOKEN', '')
 
 # 'alpaca' usa el adaptador real; 'falso' simula al broker (pruebas y desarrollo).
 BROKER_CUENTAS_BACKEND = os.environ.get('BROKER_CUENTAS_BACKEND', 'alpaca')
+# Opcional: 'real'/'alpaca' o 'simulado'/'falso'. Vacío conserva la configuración anterior.
+BROKER_EJECUCION_BACKEND = os.environ.get('BROKER_EJECUCION_BACKEND', '')
 
 # Backoff exponencial de la creación de cuentas: 2^intentos segundos, con tope.
 BACKOFF_TOPE_SEGUNDOS = int(os.environ.get('BACKOFF_TOPE_SEGUNDOS', '3600'))

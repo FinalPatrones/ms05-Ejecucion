@@ -8,7 +8,6 @@ import logging
 import re
 import time
 import unicodedata
-from decimal import Decimal
 from email.utils import parsedate_to_datetime
 
 import httpx
@@ -16,6 +15,8 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
 
+from ..infraestructura.constructor_solicitud import TipoOrdenNoSoportada
+from ..infraestructura.constructores import construir_solicitud
 from .puertos import OrdenBroker, ResultadoCreacion, ResultadoOperacion
 
 log = logging.getLogger(__name__)
@@ -31,10 +32,6 @@ class DatosIncompletos(ValueError):
 
 class ErrorAutenticacion(Exception):
     """No se pudo obtener el token OAuth2. Es un problema nuestro, no del usuario."""
-
-
-class TipoOrdenNoSoportada(ValueError):
-    """La orden no cumple el contrato soportado por el adaptador."""
 
 
 def _requerido(datos, *ruta):
@@ -320,34 +317,8 @@ def _orden_de(cuerpo):
 
 
 def cuerpo_orden(orden):
-    """Traduce la orden interna a una orden soportada por Alpaca."""
-    tipo = orden.get('tipoOrden')
-    lado = orden.get('lado')
-    if tipo not in ('MARKET', 'LIMIT', 'STOP_LOSS', 'TAKE_PROFIT'):
-        raise TipoOrdenNoSoportada(f'tipo de orden no soportado: {tipo}')
-    if tipo in ('STOP_LOSS', 'TAKE_PROFIT') and lado != 'VENTA':
-        raise TipoOrdenNoSoportada('las órdenes condicionales solo pueden ser de venta')
-    if tipo == 'STOP_LOSS':
-        if not orden.get('precioStop') or Decimal(str(orden['precioStop'])) <= 0:
-            raise TipoOrdenNoSoportada('STOP_LOSS requiere precioStop')
-        tipo_alpaca = 'stop'
-    elif tipo in ('LIMIT', 'TAKE_PROFIT'):
-        if not orden.get('precioLimite') or Decimal(str(orden['precioLimite'])) <= 0:
-            raise TipoOrdenNoSoportada(f'{tipo} requiere precioLimite')
-        tipo_alpaca = 'limit'
-    else:
-        tipo_alpaca = 'market'
-    cuerpo = {
-        'symbol': orden['ticker'], 'qty': str(orden['cantidad']),
-        'side': 'buy' if lado == 'COMPRA' else 'sell', 'type': tipo_alpaca,
-        'time_in_force': 'gtc' if tipo in ('STOP_LOSS', 'TAKE_PROFIT') else 'day',
-        'client_order_id': str(orden['ordenId']),
-    }
-    if tipo in ('LIMIT', 'TAKE_PROFIT'):
-        cuerpo['limit_price'] = str(orden['precioLimite'])
-    if tipo == 'STOP_LOSS':
-        cuerpo['stop_price'] = str(orden['precioStop'])
-    return cuerpo
+    """Entrada compatible: delega al registro de constructores del adaptador."""
+    return construir_solicitud(orden)
 
 
 class AlpacaBrokerOrdenes(AlpacaBrokerCuentas):

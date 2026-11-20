@@ -29,6 +29,8 @@ from decimal import Decimal, InvalidOperation
 from django.db import transaction
 from django.utils import timezone
 
+from ..broker.fabrica import adaptar_broker
+from ..dominio.estados import EstadoTransferencia
 from ..mensajeria.sobre import SobreInvalido, crear_sobre, datos_de
 from ..models import CuentaBroker, EventoInbox, EventoOutbox, Transferencia
 from .cuentas import asegurar_cuenta, calcular_backoff
@@ -40,9 +42,9 @@ FONDOS_RETIRADOS = 'FondosRetirados'
 TRANSFERENCIA_RECHAZADA = 'TransferenciaRechazada'
 CUENTA_RECHAZADA = 'CUENTA_RECHAZADA'
 MOTIVO_CUENTA_RECHAZADA = 'la cuenta del usuario en el broker fue rechazada'
-# Estados finales de una transferencia en Alpaca.
-ESTADOS_LIQUIDADA = ('COMPLETE',)
-ESTADOS_FALLIDA = ('RETURNED', 'REJECTED', 'CANCELED')
+# Estados internos de seguimiento; el adaptador conserva el detalle externo.
+ESTADOS_LIQUIDADA = (EstadoTransferencia.COMPLETADA,)
+ESTADOS_FALLIDA = (EstadoTransferencia.FALLIDA,)
 SEGUIMIENTO_SEGUNDOS = 60
 # Dirección de Alpaca → operación de ms06.
 OPERACION = {Transferencia.Direccion.ENTRADA: 'DEPOSITO', Transferencia.Direccion.SALIDA: 'RETIRO'}
@@ -88,6 +90,7 @@ def procesar_transferencias(broker, lote=10):
 
 
 def _transferir(t, broker):
+    broker = adaptar_broker(broker)
     # Un depósito anterior a la cuenta (usuario cuyo UsuarioRegistrado se perdió) la crea aquí.
     cuenta = CuentaBroker.objects.filter(usuario_id=t.usuario_id).first() or asegurar_cuenta(t.usuario_id)
     if cuenta.estado == CuentaBroker.Estado.RECHAZADA:
@@ -140,6 +143,7 @@ def seguir_transferencias(broker, lote=10):
 
 
 def _seguir(t, broker):
+    broker = adaptar_broker(broker)
     cuenta = CuentaBroker.objects.filter(usuario_id=t.usuario_id).first()
     if cuenta is None or not cuenta.alpaca_account_id or not t.alpaca_transfer_id:
         # Aceptada sin referencia: no hay qué consultar; se da por liquidada y queda en el log.
@@ -154,12 +158,12 @@ def _seguir(t, broker):
         return
     estado = resultado.referencia or ''
     t.estado_alpaca = estado[:30]
-    if estado in ESTADOS_LIQUIDADA:
+    if resultado.estado_transferencia in ESTADOS_LIQUIDADA:
         t.estado = Transferencia.Estado.COMPLETADA
         t.ultimo_error = ''
         t.save()
         log.info('Transferencia %s liquidada en el broker', t.movimiento_id)
-    elif estado in ESTADOS_FALLIDA:
+    elif resultado.estado_transferencia in ESTADOS_FALLIDA:
         motivo = resultado.motivo or f'el broker marcó la transferencia como {estado}'
         rechazar(t, motivo, estado)
     else:
