@@ -34,11 +34,12 @@ def _validar(sobre):
         ocurrido = datetime.fromisoformat(sobre.get('ocurridoEn', ''))
     except (ValueError, TypeError):
         raise SobreInvalido('Identificación: ids o fecha inválidos') from None
-    if (sobre.get('productor') != 'ms01' or type(sobre.get('version')) is not int or sobre['version'] != 1
+    if (sobre.get('productor') != 'ms01' or not isinstance(sobre.get('version'), int)
+            or isinstance(sobre.get('version'), bool) or sobre['version'] != 1
             or ocurrido.utcoffset() != timedelta(0)):
         raise SobreInvalido('Identificación: productor, versión de contrato o fecha UTC inválidos')
     version = datos.get('versionDatos')
-    if type(version) is not int or not 1 <= version <= 2147483647:
+    if not isinstance(version, int) or isinstance(version, bool) or not 1 <= version <= 2147483647:
         raise SobreInvalido('Identificación: versionDatos debe ser un entero positivo')
     campos = datos.get('campos')
     if (not isinstance(campos, list) or not campos

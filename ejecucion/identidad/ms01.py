@@ -112,7 +112,8 @@ def obtener_version_identificacion(usuario_id, version_datos, campos, http=None)
     try:
         datos = respuesta.json()
         if (not isinstance(datos, dict) or uuid.UUID(str(datos.get('usuarioId'))) != usuario_id
-                or type(datos.get('versionDatos')) is not int or datos['versionDatos'] != version_datos):
+                or not isinstance(datos.get('versionDatos'), int)
+                or isinstance(datos.get('versionDatos'), bool) or datos['versionDatos'] != version_datos):
             raise ValueError
         valores = datos.get('campos')
         if (not isinstance(valores, dict) or set(valores) != set(campos)

@@ -42,6 +42,6 @@ class BrokerEjecucion(ABC):
         """Backoff existente; la espera se persiste para no bloquear transacciones con sleep."""
         return min(2 ** min(intentos, 32), tope)
 
-    def actualizar_identificacion(self, cuenta_id: str, campos: dict) -> ResultadoIdentificacion:
+    def actualizar_identificacion(self, cuenta_id: str, campos: dict) -> ResultadoIdentificacion:  # pylint: disable=unused-argument
         """S6-36. Compatibilidad: un adaptador sin soporte rechaza en vez de lanzar un error genérico."""
         return ResultadoIdentificacion('RECHAZADO', 'El adaptador no permite actualizar la identificación.')
