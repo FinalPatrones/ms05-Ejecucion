@@ -2,8 +2,8 @@
 
 from ..broker.falso import BrokerOrdenesFalso
 from ..dominio.resultados import ResultadoIdentificacion
-from .identificacion_alpaca import campos_permitidos
 from .adaptador_broker import AdaptadorBroker
+from .identificacion_alpaca import campos_permitidos
 
 
 class BrokerSimulado(AdaptadorBroker):
