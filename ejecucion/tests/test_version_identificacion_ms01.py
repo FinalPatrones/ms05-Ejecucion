@@ -6,7 +6,9 @@ import respx
 from django.test import SimpleTestCase, override_settings
 
 from ejecucion.identidad.ms01 import (
-    IdentificacionRechazada, IdentificacionTemporal, obtener_version_identificacion,
+    IdentificacionRechazada,
+    IdentificacionTemporal,
+    obtener_version_identificacion,
 )
 
 

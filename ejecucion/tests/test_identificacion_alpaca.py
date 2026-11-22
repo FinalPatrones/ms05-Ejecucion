@@ -8,7 +8,10 @@ from django.test import SimpleTestCase, override_settings
 
 from ejecucion.broker.alpaca import AlpacaBrokerOrdenes, alfanumerico_ascii, ascii_imprimible
 from ejecucion.infraestructura.identificacion_alpaca import (
-    CAMPOS_DIRECCION, actualizacion_ya_aplicada, campos_permitidos, construir_actualizacion,
+    CAMPOS_DIRECCION,
+    actualizacion_ya_aplicada,
+    campos_permitidos,
+    construir_actualizacion,
 )
 
 BASE = 'https://broker-api.sandbox.alpaca.markets'
