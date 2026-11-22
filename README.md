@@ -14,6 +14,44 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 
 ## Qué hace
 
+**S6-36 · CU-34/RF-57:** HU-08 CA3 del backlog / HU-05 CA3 de la especificación.
+Consume `DatosIdentificacionActualizados` con inbox y registra un trabajo durable en
+`actualizacion_identificacion`, sin valores personales. El trabajador consulta a ms01 la versión exacta,
+llama al puerto de actualización del bróker y guarda el resultado con su respuesta en outbox en la misma
+transacción. El consumidor nunca llama a Alpaca directamente. Los eventos y flujos anteriores se conservan.
+
+- Cliente real vigente: **httpx con OAuth2** (las menciones históricas a `alpaca-py` más abajo son del diseño).
+- Lectura interna: `GET /interno/usuarios/{usuarioId}/identificacion/versiones/{versionDatos}` de ms01,
+  con `MS01_URL` y `MS01_TIMEOUT_SEGUNDOS`. Nunca se publica esa ruta en el gateway.
+- Configuración opcional `ALPACA_CAMPOS_IDENTIFICACION_POR_ESTADO`: objeto JSON con estados de Alpaca y
+  listas de nombres de campos de ms01. Sustituye la política candidata completa; un estado omitido o una
+  lista vacía bloquea la edición. `{}` bloquea todas. Ausente usa las constantes de
+  [identificacion_alpaca.py](ejecucion/infraestructura/identificacion_alpaca.py): ACTIVE/APPROVED solo dirección;
+  SUBMITTED, ACTION_REQUIRED, APPROVAL_PENDING y ACCOUNT_UPDATED incluyen identificación y dirección.
+  **La política es una hipótesis que el equipo debe verificar en sandbox**, no una garantía de Alpaca.
+- Si un campo está bloqueado, se rechaza toda la edición, sin PATCH parcial. No se cambia correo,
+  teléfono, declaraciones, contraseñas ni preferencias.
+- Reintentos persistentes con espera exponencial para red/timeout, 429 y 5xx. Los 4xx restantes,
+  incluido 409 y 401, no se reintentan en este flujo. El 429 respeta también `Retry-After` de Alpaca.
+- Sin `alpaca_account_id`, se deriva a la misma preparación de `DatosBrokerActualizados` y se registra
+  `POR_APERTURA`. No se hace PATCH: el trabajo espera el resultado del flujo de apertura antes de responder
+  a ms01, evitando confirmar datos que aún no aceptó el bróker.
+- Respuestas: `CuentaBrokerActualizada { usuarioId, versionDatos }` y
+  `ActualizacionBrokerRechazada { usuarioId, versionDatos, motivo }`, ambas con sobre plano v1.
+
+**Puesta en marcha:** aplicar la nueva migración `python manage.py migrate` y reiniciar consumidor y
+trabajador. Se reutiliza `python manage.py trabajador`; también procesa las actualizaciones el comando
+alternativo `trabajador_cuentas`. No hace falta un proceso adicional ni nuevas librerías.
+No se escribieron ni ejecutaron pruebas automáticas para esta tarea.
+
+**Infraestructura pendiente, sin modificar aquí:** en
+`inf05-Ansible/roles/bases_datos/defaults/main.yml`, agregar `DatosIdentificacionActualizados` y el evento
+anterior faltante `DatosBrokerActualizados` a `inf02_consumidores.critico.ms05`, y agregar
+`CuentaBrokerActualizada` y `ActualizacionBrokerRechazada` a `inf02_consumidores.critico.ms01`.
+Las colas `ms05.eventos`/`ms01.eventos` y sus DLQ ya están declaradas; la plantilla genera los bindings hacia
+`acciones.eventos` usando literalmente esos nombres. Infraestructura debe aplicar su despliegue habitual.
+Contrato completo en [contratos.md](contratos.md#s6-36--actualización-de-identificación).
+
 Es la **única pieza del sistema que se comunica con el broker**. Crea las cuentas de los usuarios en Alpaca, envía las órdenes, recibe sus ejecuciones y traduce todo al modelo interno.
 
 - Creación de la cuenta del usuario en Alpaca al recibir `UsuarioRegistrado` y almacenamiento del mapeo usuario–cuenta.

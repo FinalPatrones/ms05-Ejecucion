@@ -8,6 +8,7 @@ Broker API. Nada de esto se registra en los logs.
 """
 
 import logging
+import uuid
 
 import httpx
 from django.conf import settings
@@ -86,3 +87,38 @@ def obtener_datos_broker(usuario_id, http=None):
     if not r.is_success:
         raise DatosNoDisponibles(f'ms01 respondió {r.status_code}')
     return traducir(r.json())
+
+
+class IdentificacionTemporal(DatosNoDisponibles):
+    """Red, timeout, 429 o 5xx de ms01: el trabajador reprograma la lectura con backoff."""
+
+
+class IdentificacionRechazada(ValueError):
+    """Error permanente de lectura/contrato; nunca contiene el cuerpo de la respuesta."""
+
+
+def obtener_version_identificacion(usuario_id, version_datos, campos, http=None):
+    """S6-36: instantánea exacta de ms01, no los datos actuales de otra edición posterior."""
+    url = (f'{settings.MS01_URL.rstrip("/")}/interno/usuarios/{usuario_id}'
+           f'/identificacion/versiones/{version_datos}')
+    try:
+        respuesta = (http or httpx).get(url, timeout=settings.MS01_TIMEOUT_SEGUNDOS)
+    except httpx.HTTPError:
+        raise IdentificacionTemporal('ms01 no está disponible temporalmente.') from None
+    if respuesta.status_code == 429 or respuesta.status_code >= 500:
+        raise IdentificacionTemporal('ms01 no está disponible temporalmente.')
+    if not respuesta.is_success:
+        raise IdentificacionRechazada('No se pudo consultar la versión de identificación en ms01.')
+    try:
+        datos = respuesta.json()
+        if (not isinstance(datos, dict) or uuid.UUID(str(datos.get('usuarioId'))) != usuario_id
+                or not isinstance(datos.get('versionDatos'), int)
+                or isinstance(datos.get('versionDatos'), bool) or datos['versionDatos'] != version_datos):
+            raise ValueError
+        valores = datos.get('campos')
+        if (not isinstance(valores, dict) or set(valores) != set(campos)
+                or any(not isinstance(valor, str) or not valor.strip() for valor in valores.values())):
+            raise ValueError
+    except (ValueError, TypeError):
+        raise IdentificacionRechazada('La versión de identificación de ms01 no coincide con el evento.') from None
+    return valores

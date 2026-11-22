@@ -20,3 +20,6 @@ class AdaptadorAlpaca(AdaptadorBroker):
 
     def diagnosticar(self):
         return alpaca.sondear(self.cliente)
+
+    def actualizar_identificacion(self, cuenta_id, campos):
+        return self.cliente.actualizar_identificacion(cuenta_id, campos)

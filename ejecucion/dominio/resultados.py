@@ -9,6 +9,16 @@ TipoResultado = Literal['OK', 'REINTENTAR', 'RECHAZADO']
 
 
 @dataclass(frozen=True)
+class ResultadoIdentificacion:
+    """Resultado seguro de la actualización; nunca incluye valores personales ni respuestas crudas."""
+
+    tipo: TipoResultado
+    motivo: str = ''
+    esperar_segundos: int | None = None
+    estado_externo: str = ''
+
+
+@dataclass(frozen=True)
 class OrdenEjecucion:
     order_id: str
     estado: EstadoEjecucion

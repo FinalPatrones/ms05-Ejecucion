@@ -15,8 +15,14 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
 
+from ..dominio.resultados import ResultadoIdentificacion
 from ..infraestructura.constructor_solicitud import TipoOrdenNoSoportada
 from ..infraestructura.constructores import construir_solicitud
+from ..infraestructura.identificacion_alpaca import (
+    actualizacion_ya_aplicada,
+    campos_permitidos,
+    construir_actualizacion,
+)
 from .puertos import OrdenBroker, ResultadoCreacion, ResultadoOperacion
 
 log = logging.getLogger(__name__)
@@ -32,6 +38,10 @@ class DatosIncompletos(ValueError):
 
 class ErrorAutenticacion(Exception):
     """No se pudo obtener el token OAuth2. Es un problema nuestro, no del usuario."""
+
+    def __init__(self, mensaje, codigo=None):
+        super().__init__(mensaje)
+        self.codigo = codigo
 
 
 def _requerido(datos, *ruta):
@@ -226,7 +236,7 @@ class AlpacaBrokerCuentas:
         except httpx.HTTPError as exc:
             raise ErrorAutenticacion(f'sin respuesta del servidor de tokens ({type(exc).__name__})') from exc
         if r.status_code != 200:
-            raise ErrorAutenticacion(f'el servidor de tokens respondió {r.status_code}')
+            raise ErrorAutenticacion(f'el servidor de tokens respondió {r.status_code}', codigo=r.status_code)
         cuerpo = r.json()
         self._token = cuerpo['access_token']
         self._token_vence = time.monotonic() + float(cuerpo.get('expires_in', 0))
@@ -235,12 +245,59 @@ class AlpacaBrokerCuentas:
 
     def _peticion(self, metodo, ruta, **kwargs):
         """Hace la petición autenticada; ante 401 renueva el token una sola vez."""
+        renovar_401 = kwargs.pop('renovar_401', True)
         url = f'{self._base_url}{ruta}'
         r = self._http.request(metodo, url, headers={'Authorization': f'Bearer {self._obtener_token()}'}, **kwargs)
-        if r.status_code == 401:
+        if r.status_code == 401 and renovar_401:
             r = self._http.request(
                 metodo, url, headers={'Authorization': f'Bearer {self._obtener_token(forzar=True)}'}, **kwargs)
         return r
+
+    def _peticion_identificacion(self, metodo, cuenta_id, **opciones):
+        """S6-36: no repite 4xx, ni siquiera 401. No lee ni registra cuerpos de error."""
+        try:
+            respuesta = self._peticion(metodo, f'/v1/accounts/{cuenta_id}', renovar_401=False, **opciones)
+        except ErrorAutenticacion as exc:
+            temporal = exc.codigo is None or exc.codigo == 429 or exc.codigo >= 500
+            return None, ResultadoIdentificacion(
+                'REINTENTAR' if temporal else 'RECHAZADO', 'No se pudo autorizar la actualización con el bróker.')
+        except httpx.HTTPError:
+            return None, ResultadoIdentificacion('REINTENTAR', 'El bróker no está disponible temporalmente.')
+        except (ValueError, KeyError, TypeError):
+            return None, ResultadoIdentificacion('RECHAZADO', 'No se pudo validar la autorización con el bróker.')
+        if respuesta.is_success:
+            return respuesta, None
+        if respuesta.status_code == 429 or respuesta.status_code >= 500:
+            return None, ResultadoIdentificacion(
+                'REINTENTAR', 'El bróker no está disponible temporalmente.',
+                esperar_segundos=_segundos_retry_after(respuesta.headers.get('Retry-After')))
+        motivo = ('Alpaca no permite estos cambios en el estado actual de la cuenta.'
+                  if respuesta.status_code == 409 else 'Alpaca no aceptó la actualización. Revisa los datos enviados.')
+        return None, ResultadoIdentificacion('RECHAZADO', motivo)
+
+    def actualizar_identificacion(self, cuenta_id, campos):
+        respuesta, error = self._peticion_identificacion('GET', cuenta_id)
+        if error is not None:
+            return error
+        try:
+            cuenta = respuesta.json()
+        except ValueError:
+            cuenta = None
+        if not isinstance(cuenta, dict) or not isinstance(cuenta.get('status'), str):
+            return ResultadoIdentificacion('RECHAZADO', 'No se pudo validar el estado de la cuenta en Alpaca.')
+        estado = cuenta['status']
+        if not set(campos).issubset(campos_permitidos(estado)):
+            return ResultadoIdentificacion(
+                'RECHAZADO', 'Estos campos no se pueden modificar en el estado actual de la cuenta.',
+                estado_externo=estado)
+        try:
+            cuerpo = construir_actualizacion(campos, ascii_imprimible, alfanumerico_ascii)
+        except (KeyError, ValueError):
+            return ResultadoIdentificacion('RECHAZADO', 'Los datos no se pueden traducir al formato del bróker.')
+        if actualizacion_ya_aplicada(cuenta, cuerpo):
+            return ResultadoIdentificacion('OK', estado_externo=estado)
+        _, error = self._peticion_identificacion('PATCH', cuenta_id, json=cuerpo)
+        return error if error is not None else ResultadoIdentificacion('OK', estado_externo=estado)
 
     # --- Puerto BrokerCuentas ---
 

@@ -17,6 +17,7 @@ from django.db import close_old_connections
 
 from ...broker.fabrica import obtener_broker
 from ...servicios.cuentas import procesar_pendientes
+from ...servicios.identificacion import procesar_actualizaciones
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ class Command(BaseCommand):
             close_old_connections()
             try:
                 procesadas = procesar_pendientes(broker, lote=op['lote'])
+                procesar_actualizaciones(broker, lote=op['lote'])
                 if procesadas:
                     log.info('%s cuenta(s) procesada(s)', procesadas)
             except Exception:

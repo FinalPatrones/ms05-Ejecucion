@@ -31,12 +31,14 @@ from ...mensajeria import rabbit
 from ...mensajeria.sobre import SobreInvalido, leer_sobre
 from ...servicios.cuentas import DATOS_BROKER_ACTUALIZADOS, USUARIO_REGISTRADO, reabrir_cuenta, registrar_usuario
 from ...servicios.fondos import FONDOS_DEPOSITADOS, FONDOS_RETIRADOS, registrar_fondos
+from ...servicios.identificacion import DATOS_IDENTIFICACION_ACTUALIZADOS, registrar_actualizacion
 from ...servicios.ordenes import ORDEN_LISTA, registrar_orden_lista
 
 # Manejador de cada evento que consume ms05 (cola ms05.eventos).
 MANEJADORES = {
     USUARIO_REGISTRADO: registrar_usuario,
     DATOS_BROKER_ACTUALIZADOS: reabrir_cuenta,
+    DATOS_IDENTIFICACION_ACTUALIZADOS: registrar_actualizacion,
     ORDEN_LISTA: registrar_orden_lista,
     FONDOS_DEPOSITADOS: registrar_fondos,
     FONDOS_RETIRADOS: registrar_fondos,
