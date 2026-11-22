@@ -38,11 +38,127 @@
 | `UsuarioRegistrado` | ms01 | Crea la cuenta del usuario en Alpaca. |
 | `DatosBrokerActualizados` (E34, 12-nov) | ms01 | El usuario corrigió sus datos: una cuenta RECHAZADA o PENDIENTE vuelve a PENDIENTE, sin datos guardados, y se reintenta con los que ms01 tenga ahora. Una cuenta ACTIVA no cambia. |
 
+## S6-36 · Actualización de identificación
+
+<!-- CU-34, RF-57. HU-08 CA3 en el backlog / HU-05 CA3 en la especificación.
+     Un rechazo no confirma la edición local de ms01 como aplicada por el bróker. -->
+
+Se consume `DatosIdentificacionActualizados` de ms01, sin modificar los flujos anteriores. Sobre plano v1:
+
+```json
+{
+  "eventId": "5af188a7-33eb-4eae-9cd3-5a1dfbf1634b",
+  "tipo": "DatosIdentificacionActualizados",
+  "version": 1,
+  "productor": "ms01",
+  "ocurridoEn": "2026-11-20T20:00:00Z",
+  "usuarioId": "427e3eb8-227b-4619-81c0-bdba3432189f",
+  "versionDatos": 1,
+  "origen": "EDICION_PERFIL",
+  "campos": ["direccion.ciudad", "direccion.departamento", "nombre"]
+}
+```
+
+`eventId` y `usuarioId` son UUID; `ocurridoEn` es UTC; `versionDatos` es entero positivo incremental por
+usuario, independiente de `version` del contrato. `origen`: EDICION_PERFIL o CORRECCION_RECHAZO.
+`campos` solo admite nombres conocidos, ordenados y sin repetidos. No admite valores personales adicionales.
+Un contrato inválido va a DLQ; no se loguean cuerpos, valores ni motivos del bróker (RNF-10).
+
+El consumidor guarda inbox y trabajo durable juntos; confirma RabbitMQ después del commit. La PK del inbox
+deduplica `eventId`; una restricción única por usuario y versión evita repetir la operación aunque cambie
+el UUID de entrega. El trabajador bloquea cuenta y trabajo para impedir envíos concurrentes de la misma
+edición. Las versiones superadas por una posterior quedan OBSOLETA, sin PATCH ni respuesta obsoleta.
+La tabla nueva solo conserva identificadores, versión, origen, nombres de campos, fechas, intentos y resultado.
+
+### Valores y PATCH
+
+El cliente existente de ms01 se amplía con
+`GET /interno/usuarios/{usuarioId}/identificacion/versiones/{versionDatos}` (solo backend).
+Respuesta: `{ usuarioId, versionDatos, campos: { "direccion.ciudad": "…", ... } }`.
+Se comprueba que usuario, versión y conjunto de claves coincidan con el evento; esos valores no se persisten
+en el trabajo ni en sus eventos. El endpoint anterior `/datos-broker` continúa sirviendo a la apertura;
+no se usa como sustituto porque devuelve valores actuales sin instantánea de versión.
+
+El puerto `BrokerEjecucion.actualizar_identificacion` delega en el adaptador real. Este consulta primero
+`GET /v1/accounts/{id}` y después envía `PATCH /v1/accounts/{id}` solo con las claves solicitadas:
+
+| Campo ms01 | Campo Alpaca |
+|---|---|
+| nombre / apellido | identity.given_name / family_name |
+| identificacion.numeroDocumento / tipoDocumento | identity.tax_id / tax_id_type |
+| identificacion.fechaNacimiento | identity.date_of_birth |
+| identificacion.paisCiudadania / paisNacimiento / paisResidenciaFiscal | identity.country_of_citizenship / country_of_birth / country_of_tax_residence |
+| direccion.linea / ciudad / departamento / codigoPostal / pais | contact.street_address / city / state / postal_code / country |
+
+Se mantienen las normalizaciones de apertura (ASCII y departamento alfanumérico). `street_address` es una
+lista. CC/CE/PASAPORTE se traduce a `NOT_SPECIFIED` como en apertura, no a un tipo fiscal inventado.
+No se añaden datos de contacto, declaraciones, acuerdos o identidad que no estén en el evento.
+
+La política por estado es configurable mediante `ALPACA_CAMPOS_IDENTIFICACION_POR_ESTADO` (JSON en entorno
+o diccionario en Django). Sustituye la política candidata completa de
+`infraestructura/identificacion_alpaca.py`: ACTIVE/APPROVED permiten solo dirección; SUBMITTED,
+ACTION_REQUIRED, APPROVAL_PENDING y ACCOUNT_UPDATED permiten identificación y dirección. Un estado omitido
+o una lista vacía rechaza la edición. Ejemplo para habilitar solo ciudad en ACTIVE:
+
+```json
+{"ACTIVE": ["direccion.ciudad"]}
+```
+
+**Pendiente de confirmar en sandbox:** estas listas son hipótesis configurables, no permisos garantizados.
+Si cualquier campo está bloqueado, se rechaza la edición completa sin PATCH. La documentación oficial describe
+el [PATCH de cuenta](https://docs.alpaca.markets/us/reference/patchaccount); no se considera que una respuesta
+409 equivalga a éxito ni se aplica a este PATCH la recuperación de cuentas duplicadas del POST de apertura.
+
+Si no hay `alpaca_account_id`, se reutiliza la preparación de `DatosBrokerActualizados`: cuenta PENDIENTE,
+limpieza de datos de registro almacenados y nueva lectura de ms01 por el trabajador de apertura. El evento
+de entrada queda reconocido y el trabajo marcado POR_APERTURA. No hay PATCH, tampoco después de que abra:
+se confirma cuando el flujo existente registre la cuenta creada; si la apertura rechaza los datos, se
+publica rechazo. Durante la espera no se confirma prematuramente a ms01.
+
+### Resultados, reintentos y publicación
+
+- Red/timeout, HTTP 429 o 5xx: espera exponencial persistida, con `BACKOFF_TOPE_SEGUNDOS`. Para Alpaca se
+  respeta además `Retry-After`; no hay sleeps dentro del consumo o de la transacción del trabajo.
+- Otros 4xx de ms01 o Alpaca, incluido 409, 401, 403, 404 y 422: rechazo controlado, sin reintentos.
+  Este PATCH tampoco renueva token y repite automáticamente un 401. Los flujos anteriores sí conservan
+  su comportamiento de autenticación/reintentos.
+- No se propagan mensajes crudos de Alpaca al usuario: se usan motivos españoles breves, hasta 300 caracteres.
+- En reintentos se consulta primero la cuenta. Si sus campos ya coinciden con la actualización normalizada,
+  se confirma sin otro PATCH. El inbox elimina entregas duplicadas, pero un timeout después de que Alpaca
+  aplicara un cambio no permite prometer una única petición HTTP si el GET no revela esos valores.
+
+Nombres provisionales centralizados en `servicios/identificacion.py`:
+
+| Evento | Datos adicionales al sobre v1 |
+|---|---|
+| CuentaBrokerActualizada | usuarioId (UUID), versionDatos (copiado del evento recibido) |
+| ActualizacionBrokerRechazada | usuarioId, versionDatos, motivo (no vacío, máximo 300 caracteres) |
+
+Ambos tienen `productor: ms05`, `version: 1`, un nuevo `eventId` UUID y `ocurridoEn` UTC. Resultado del trabajo
+y fila de outbox se guardan en la misma transacción. El publicador existente usa routing key igual al tipo,
+mensajes persistentes y publisher confirms; nunca se publica directamente desde el consumidor o adaptador.
+
+### Infraestructura y migración pendientes
+
+Vhost `/critico`, exchange topic durable `acciones.eventos`, entrada en `ms05.eventos` y respuestas en
+`ms01.eventos`. Ambas colas y sus DLQ ya existen en inf05. En
+`inf05-Ansible/roles/bases_datos/defaults/main.yml`:
+
+- Agregar `DatosIdentificacionActualizados` y el binding anterior faltante `DatosBrokerActualizados`
+  a `inf02_consumidores.critico.ms05`, conservando las cuatro entradas existentes.
+- Agregar `CuentaBrokerActualizada` y `ActualizacionBrokerRechazada` a `inf02_consumidores.critico.ms01`,
+  conservando sus cinco entradas existentes.
+
+La plantilla `roles/bases_datos/templates/rabbitmq-definiciones.json.j2` ya genera cada binding desde
+`acciones.eventos` a `msNN.eventos` con routing key literal. No se modifica ni se despliega infraestructura
+en esta tarea. Aplicar `python manage.py migrate` para crear `actualizacion_identificacion` (0011) y reiniciar
+consumidor/trabajador mediante el despliegue habitual. No hay dependencias nuevas ni pruebas añadidas/ejecutadas.
+
 ## Detalle: creación de cuentas en el broker (HU-08)
 
 ### Sobre de los eventos
 
-Exchange `eventos` (tipo `topic`, durable) en el vhost `/critico`; la routing key es el `tipo`. Cola de ms05: `ms05.eventos`.
+Exchange `acciones.eventos` (tipo `topic`, durable) en el vhost `/critico`; la routing key es el `tipo`. Cola de ms05: `ms05.eventos`.
 
 ```json
 {

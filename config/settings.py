@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import json
 import os
 from pathlib import Path
 
@@ -189,6 +190,12 @@ ORDENES_ESPERA_CUENTA_SEGUNDOS = int(os.environ.get('ORDENES_ESPERA_CUENTA_SEGUN
 # ms01: datos del usuario para abrir la cuenta (GET /interno/usuarios/{id}/datos-broker).
 MS01_URL = os.environ.get('MS01_URL', 'http://ms01:8080')
 MS01_TIMEOUT_SEGUNDOS = float(os.environ.get('MS01_TIMEOUT_SEGUNDOS', '5'))
+# S6-36: objeto JSON {estado_de_Alpaca: [nombres_de_campos_de_ms01]}.
+# Ausente: lista candidata conservadora del adaptador; {} bloquea todos los campos.
+ALPACA_CAMPOS_IDENTIFICACION_POR_ESTADO = (
+    json.loads(os.environ['ALPACA_CAMPOS_IDENTIFICACION_POR_ESTADO'])
+    if os.environ.get('ALPACA_CAMPOS_IDENTIFICACION_POR_ESTADO') else None
+)
 # Cuenta bancaria ficticia del sandbox para los depósitos y retiros (ACH simulado).
 ALPACA_ACH_TITULAR = os.environ.get('ALPACA_ACH_TITULAR', 'Acciones UD Sandbox')
 ALPACA_ACH_CUENTA = os.environ.get('ALPACA_ACH_CUENTA', '32131231abc')

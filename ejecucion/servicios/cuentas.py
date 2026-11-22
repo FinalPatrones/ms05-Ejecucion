@@ -199,11 +199,16 @@ def reabrir_cuenta(sobre):
         if cuenta.estado == CuentaBroker.Estado.ACTIVA:
             log.info('Usuario %s corrigió datos con la cuenta ya activa; no se reabre', usuario_id)
             return True
-        cuenta.estado = CuentaBroker.Estado.PENDIENTE
-        cuenta.datos_registro = None
-        cuenta.intentos = 0
-        cuenta.ultimo_error = ''
-        cuenta.proximo_intento_en = timezone.now()
-        cuenta.save()
+        preparar_reapertura(cuenta)
     log.info('Usuario %s corrigió sus datos: la cuenta se reintenta en el broker', usuario_id)
     return True
+
+
+def preparar_reapertura(cuenta):
+    """Misma preparación del flujo DatosBrokerActualizados, reutilizada por S6-36 sin cuenta externa."""
+    cuenta.estado = CuentaBroker.Estado.PENDIENTE
+    cuenta.datos_registro = None
+    cuenta.intentos = 0
+    cuenta.ultimo_error = ''
+    cuenta.proximo_intento_en = timezone.now()
+    cuenta.save()

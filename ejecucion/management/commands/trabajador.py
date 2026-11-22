@@ -26,6 +26,7 @@ from ...broker.fabrica import obtener_broker
 from ...mensajeria import rabbit
 from ...servicios.cuentas import procesar_pendientes
 from ...servicios.fondos import compensar_pendientes, procesar_transferencias, seguir_transferencias
+from ...servicios.identificacion import procesar_actualizaciones
 from ...servicios.ordenes import procesar_envios, seguir_ordenes
 from .publicar_outbox import Command as PublicarOutbox
 
@@ -65,7 +66,8 @@ class Command(BaseCommand):
     @staticmethod
     def vuelta(broker):
         """Un paso de cada tarea; un error en una no detiene las demás."""
-        for nombre, tarea in (('cuentas', procesar_pendientes), ('envíos', procesar_envios),
+        for nombre, tarea in (('cuentas', procesar_pendientes), ('identificación', procesar_actualizaciones),
+                              ('envíos', procesar_envios),
                               ('seguimiento', seguir_ordenes), ('transferencias', procesar_transferencias),
                               ('liquidación de transferencias', seguir_transferencias),
                               ('compensaciones', compensar_pendientes)):

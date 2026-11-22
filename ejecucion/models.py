@@ -42,6 +42,41 @@ class CuentaBroker(models.Model):
         return f'CuentaBroker(usuario={self.usuario_id}, estado={self.estado})'
 
 
+class ActualizacionIdentificacion(models.Model):
+    """Trabajo S6-36: solo ids, versión, nombres de campos y resultado; nunca valores personales."""
+
+    class Estado(models.TextChoices):
+        PENDIENTE = 'PENDIENTE', 'Pendiente de actualización'
+        POR_APERTURA = 'POR_APERTURA', 'Corrección derivada al flujo de apertura'
+        SINCRONIZADO = 'SINCRONIZADO', 'Actualización aceptada'
+        RECHAZADO = 'RECHAZADO', 'Actualización rechazada'
+        OBSOLETA = 'OBSOLETA', 'Existe una versión más reciente'
+
+    evento_id = models.UUIDField(primary_key=True)
+    usuario_id = models.UUIDField()
+    version_datos = models.PositiveIntegerField()
+    origen = models.CharField(max_length=30)
+    campos = models.JSONField()
+    estado = models.CharField(max_length=20, choices=Estado.choices, default=Estado.PENDIENTE)
+    por_apertura = models.BooleanField(default=False)
+    intentos = models.PositiveIntegerField(default=0)
+    proximo_intento_en = models.DateTimeField(default=timezone.now)
+    motivo = models.CharField(max_length=300, blank=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+    resuelto_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'actualizacion_identificacion'
+        constraints = [
+            models.UniqueConstraint(fields=['usuario_id', 'version_datos'], name='identificacion_usuario_version'),
+            models.CheckConstraint(condition=models.Q(version_datos__gt=0), name='identificacion_version_positiva'),
+        ]
+        indexes = [models.Index(fields=['estado', 'proximo_intento_en'], name='identificacion_pendientes_idx')]
+
+    def __str__(self):
+        return f'ActualizacionIdentificacion({self.usuario_id}, {self.version_datos}, {self.estado})'
+
+
 class EventoInbox(models.Model):
     """Eventos ya procesados por el consumidor (dedup por ``event_id``)."""
 
