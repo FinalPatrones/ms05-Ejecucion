@@ -1,0 +1,123 @@
+# Exclusivo de QA. Ejecutar desde ms05 con -f pruebas/tolerancia/docker-compose.yml.
+name: ms05-tolerancia-qa
+
+x-aplicacion: &aplicacion
+  image: acciones-ud/ms05:qa-tolerancia
+  build:
+    context: ../..
+    dockerfile: Dockerfile
+  environment:
+    DJANGO_SETTINGS_MODULE: config.settings_qa_docker
+    DJANGO_DEBUG: "0"
+    MS05_MIGRAR: "0"
+    HTTP_PROXY: ""
+    HTTPS_PROXY: ""
+    ALL_PROXY: ""
+    NO_PROXY: "*"
+  networks: [qa]
+  restart: "no"
+
+x-dependencias: &dependencias
+  postgres: {condition: service_healthy}
+  rabbit: {condition: service_healthy}
+  alpaca-mock: {condition: service_healthy}
+  migrar: {condition: service_completed_successfully}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ejecucion_qa
+      POSTGRES_USER: qa
+      POSTGRES_PASSWORD: qa-local
+    volumes: [postgres-qa:/var/lib/postgresql/data]
+    networks: [qa]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U qa -d ejecucion_qa"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  rabbit:
+    image: rabbitmq:4-management-alpine
+    hostname: rabbit-qa
+    volumes:
+      - rabbit-qa:/var/lib/rabbitmq
+      - ./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./definiciones-rabbit.json:/etc/rabbitmq/definiciones-qa.json:ro
+    networks: [qa]
+    healthcheck:
+      # Como en la saga existente: evita crear .erlang.cookie como root durante el arranque.
+      test: [CMD-SHELL, "nc -z 127.0.0.1 5672"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 15s
+
+  alpaca-mock:
+    <<: *aplicacion
+    command:
+      - python
+      - -m
+      - pruebas.alpaca_mock.servidor
+      - --host
+      - 0.0.0.0
+      - --puerto
+      - "8765"
+      - --registro
+      - /tmp/evidencias/llamadas.jsonl
+    # /tmp conserva los permisos de escritura de la imagen para el usuario app (UID 1001).
+    volumes: [evidencias-qa:/tmp]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/__control/configuracion', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  migrar:
+    <<: *aplicacion
+    command: [python, manage.py, migrate, --noinput]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  ms05-web:
+    <<: *aplicacion
+    command: [gunicorn, config.wsgi:application, --bind, "0.0.0.0:8000", --workers, "2"]
+    depends_on: *dependencias
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/salud', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  ms05-consumidor:
+    <<: *aplicacion
+    command: [python, manage.py, consumir_eventos]
+    depends_on: *dependencias
+
+  ms05-trabajador:
+    <<: *aplicacion
+    command: [python, manage.py, trabajador, --intervalo, "1"]
+    depends_on: *dependencias
+
+  # Este motor no publica puertos de redes internal. Solo el acceso local tiene
+  # una segunda red; no admite destinos arbitrarios ni sigue redirecciones.
+  acceso-local:
+    <<: *aplicacion
+    command: [python, /app/acceso_local_qa.py]
+    volumes: ["./acceso_local.py:/app/acceso_local_qa.py:ro"]
+    networks: [qa, acceso]
+    ports: ["127.0.0.1:59115:8000", "127.0.0.1:59775:8765"]
+    depends_on:
+      ms05-web: {condition: service_healthy}
+      alpaca-mock: {condition: service_healthy}
+
+networks:
+  qa:
+    internal: true
+  acceso:
+
+volumes:
+  postgres-qa:
+  rabbit-qa:
+  evidencias-qa:

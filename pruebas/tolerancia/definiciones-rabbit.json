@@ -1,0 +1,29 @@
+{
+  "users": [
+    {
+      "name": "qa",
+      "password_hash": "AQIDBNBF4fQOKKjzekEOI16tgK8IU5Y7DQJo027vdxiPyQql",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": "administrator"
+    }
+  ],
+  "vhosts": [{"name": "/qa"}],
+  "permissions": [{"user": "qa", "vhost": "/qa", "configure": ".*", "write": ".*", "read": ".*"}],
+  "exchanges": [
+    {"name": "acciones.eventos", "vhost": "/qa", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {}},
+    {"name": "acciones.dlq", "vhost": "/qa", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {}}
+  ],
+  "queues": [
+    {"name": "ms05.eventos", "vhost": "/qa", "durable": true, "auto_delete": false, "arguments": {"x-dead-letter-exchange": "acciones.dlq", "x-dead-letter-routing-key": "ms05.eventos"}},
+    {"name": "ms05.eventos.dlq", "vhost": "/qa", "durable": true, "auto_delete": false, "arguments": {}},
+    {"name": "qa.evidencias", "vhost": "/qa", "durable": true, "auto_delete": false, "arguments": {}}
+  ],
+  "bindings": [
+    {"source": "acciones.eventos", "vhost": "/qa", "destination": "ms05.eventos", "destination_type": "queue", "routing_key": "OrdenLista", "arguments": {}},
+    {"source": "acciones.dlq", "vhost": "/qa", "destination": "ms05.eventos.dlq", "destination_type": "queue", "routing_key": "ms05.eventos", "arguments": {}},
+    {"source": "acciones.eventos", "vhost": "/qa", "destination": "qa.evidencias", "destination_type": "queue", "routing_key": "OrdenEjecutada", "arguments": {}},
+    {"source": "acciones.eventos", "vhost": "/qa", "destination": "qa.evidencias", "destination_type": "queue", "routing_key": "OrdenEjecucionParcial", "arguments": {}},
+    {"source": "acciones.eventos", "vhost": "/qa", "destination": "qa.evidencias", "destination_type": "queue", "routing_key": "OrdenRechazada", "arguments": {}},
+    {"source": "acciones.eventos", "vhost": "/qa", "destination": "qa.evidencias", "destination_type": "queue", "routing_key": "CancelacionBrokerConfirmada", "arguments": {}}
+  ]
+}
