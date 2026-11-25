@@ -1,3 +1,5 @@
+import uuid
+
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Count
@@ -9,6 +11,7 @@ from .broker.fabrica import adaptar_broker, backend_configurado, obtener_broker
 from .dominio.estados import EstadoEjecucion
 from .interno import token_valido
 from .models import CuentaBroker, OrdenExterna, Transferencia
+from .servicios.fondos import OPERACION
 from .servicios.ordenes import _aplicar
 from .servicios.servicio_ejecucion import ServicioEjecucion
 
@@ -51,6 +54,37 @@ def estado_cuenta(request, usuario_id):
         'motivo': cuenta.ultimo_error if rechazada else None,
         'actualizadoEn': cuenta.actualizado_en.isoformat(),
     })
+
+
+# Máximo de movimientos por consulta de transferencias.
+MAX_MOVIMIENTOS = 50
+
+
+@require_GET
+def estado_transferencias(request):
+    """GET /interno/transferencias?movimiento_id=…: estado en el broker de depósitos y retiros.
+
+    ms06 lo usa para no aceptar un retiro de dinero que Alpaca aún no liquidó (y que
+    rechazaría) y para mostrar si un retiro ya llegó al banco. Solo lectura y sin
+    X-Internal-Token: /interno/* solo existe en la red backend (inf01 no lo publica) y la
+    respuesta no permite cambiar nada. Los movimientos que ms05 aún no registró no aparecen.
+    """
+    crudos = request.GET.getlist('movimiento_id')
+    if not crudos or len(crudos) > MAX_MOVIMIENTOS:
+        return JsonResponse({'detail': f'envíe entre 1 y {MAX_MOVIMIENTOS} movimiento_id'}, status=400)
+    try:
+        ids = [uuid.UUID(valor) for valor in crudos]
+    except ValueError:
+        return JsonResponse({'detail': 'movimiento_id debe ser un UUID'}, status=400)
+    transferencias = Transferencia.objects.filter(movimiento_id__in=ids).order_by('creado_en')
+    return JsonResponse({'transferencias': [{
+        'movimientoId': str(t.movimiento_id),
+        'operacion': OPERACION[t.direccion],
+        'estado': t.estado,
+        'estadoBroker': t.estado_alpaca or None,
+        'monto': format(t.monto, 'f'),
+        'actualizadoEn': t.actualizado_en.isoformat(),
+    } for t in transferencias]})
 
 
 @require_GET
