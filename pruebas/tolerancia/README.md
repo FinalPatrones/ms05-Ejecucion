@@ -230,3 +230,76 @@ fijos descritos. La red `acceso` es la única red no interna de este proyecto.
 Quedan para la fase siguiente las mediciones exhaustivas de aislamiento, los reinicios
 como prueba de persistencia y cualquier prueba de consistencia financiera. Los volúmenes
 están configurados, pero esta validación básica no certifica recuperación tras reinicios.
+
+## Fase 5 — TF-13 a TF-21 reproducibles
+
+Desde WSL y la raíz de ms05, sin iniciar procesos adicionales manualmente:
+
+```bash
+.venv/bin/python -m pruebas.tolerancia.integracion --reconstruir
+```
+
+El [ejecutor](./integracion.py) comprueba el nombre del proyecto, la red interna y las
+etiquetas de sus volúmenes. Verifica las URLs del broker anterior si está en ejecución,
+archiva logs, JSONL y estado antes de reconstruir una única vez la imagen compartida,
+y recrea el entorno con los volúmenes existentes. No elimina recursos ni datos anteriores.
+Usa un UUID de usuario nuevo por caso, siguiendo el procedimiento de escenarios limpios;
+las órdenes históricas de otros usuarios no se incluyen en las aserciones de los casos.
+
+El [agente QA](./agente_integracion.py) se ejecuta únicamente en ms05-web con los ajustes
+Docker QA. Valida PostgreSQL, RabbitMQ, adaptador real y ambas URLs de Alpaca antes de
+aceptar solicitudes JSONL del ejecutor. Reutiliza `preparar` y `publicar` de la utilidad
+existente; no llama directamente a registrar/enviar órdenes ni inserta Inbox/Outbox.
+La publicación ahora conserva el sobre exacto, para reproducir entregas idénticas.
+
+Las evidencias se escriben por defecto en una carpeta fechada bajo
+`/tmp/acciones-ud-aud186`, fuera del repositorio y del contexto de construcción Docker.
+Incluyen `TF-13.json` a `TF-21.json`, `resultados.json`, configuración sin secretos,
+etiquetas de volúmenes, logs y JSONL antes/después. No se imprimen logs extensos.
+La carpeta se muestra al iniciar; cópiela si necesita conservarla después de limpiar `/tmp`.
+No use como destino una carpeta versionada. `pruebas/tolerancia/evidencias/` está ignorada
+como protección adicional, pero no se recomienda porque entraría en el contexto de construcción.
+
+Para repetir casos sobre la imagen ya construida (sin reiniciar el mock), por ejemplo:
+
+```bash
+.venv/bin/python -m pruebas.tolerancia.integracion --casos 13 14 15
+```
+
+El ejecutor utiliza consultas periódicas cada 150 ms con límites definidos, en vez de
+esperas fijas largas. TF-21 espera los reintentos reales de 2/4/8/16 s; no cambia sus
+contadores ni adelanta artificialmente el reloj del trabajador. TF-17 detiene e inicia
+solo el trabajador y contrasta los IDs y StartedAt de PostgreSQL, RabbitMQ y mock.
+
+TF-15 exige que web, confirmación de publicación y recepción Inbox ocurran dentro del
+95 % del timeout del cliente, contado desde una petición recién recibida por el mock.
+Una petición del mock puede durar más que la espera del cliente: por eso no basta con
+verla `en_curso`. Si no se acredita esa ventana, el caso se informa PARCIAL.
+No se establece un SLA arbitrario para latencia web; se guardan códigos y duraciones.
+
+TF-19 genera el Outbox por el endpoint real de sincronización de una orden conocida,
+mientras el envío de otras órdenes bloquea el trabajador. Distingue creación, publicación
+y presencia en `qa.evidencias`. La lectura de esa cola no hace ACK y cierra la conexión
+para devolver los mensajes; no borra evidencias previas. Si se observa persistencia pero
+publicación acoplada al bloqueo se informa PARCIAL, no Bulkhead completo.
+
+Los fallos conocidos no se disfrazan como aprobaciones: TF-21 devuelve FALLIDA cuando
+reproduce D-01. El programa termina con código 1 si existe un caso FALLIDA o NO EJECUTADA.
+Revise `resultados.json` para diferenciar un defecto reproducido de una avería del entorno.
+Al finalizar restaura modos normales y deja Docker en ejecución; conserva la inconsistencia
+reproducida como evidencia, sin intentar arreglarla ni conciliarla.
+
+Validaciones de esta fase:
+
+```bash
+.venv/bin/python -m ruff check pruebas/tolerancia/escenario.py pruebas/tolerancia/agente_integracion.py pruebas/tolerancia/integracion.py
+PYTHONPATH=. .venv/bin/python -m pylint --django-settings-module=config.settings_qa pruebas/tolerancia/escenario.py pruebas/tolerancia/agente_integracion.py pruebas/tolerancia/integracion.py
+.venv/bin/python manage.py test ejecucion.tests.test_tolerancia_alpaca ejecucion.tests.test_alpaca_mock ejecucion.tests.test_ordenes ejecucion.tests.test_consumidor_outbox --settings=config.settings_qa -v 1
+```
+
+Los resultados medidos de TF-13 a TF-21 se registran en
+[AUD-186](../../docs/pruebas/AUD-186.md). No se comprueba la saga financiera ni se
+añade un proceso de conciliación de saldos/posiciones.
+
+La ejecución del 25-nov dejó **7 APROBADAS, TF-19 PARCIAL y TF-21 FALLIDA (D-01)**.
+Las 56 pruebas previas conservaron sus 52 aprobaciones y cuatro fallos esperados.

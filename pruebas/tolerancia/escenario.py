@@ -49,41 +49,49 @@ def cliente_mock():
 
 
 def publicar(usuario, numero):
-    import pika
-    from django.conf import settings
-
-    from ejecucion.mensajeria.rabbit import conectar
-    from ejecucion.mensajeria.sobre import crear_sobre, serializar
+    from ejecucion.mensajeria.sobre import crear_sobre
     from ejecucion.models import CuentaBroker
 
     if not CuentaBroker.objects.filter(usuario_id=usuario, estado=CuentaBroker.Estado.ACTIVA).exists():
         raise ValueError('Ejecute preparar para este usuario antes de publicar órdenes')
     if not 1 <= numero <= 100:
         raise ValueError('--numero debe estar entre 1 y 100')
+    sobres = []
+    for _ in range(numero):
+        sobre = crear_sobre('OrdenLista', {
+            'ordenId': str(uuid.uuid4()), 'usuarioId': str(usuario), 'mercadoCodigo': 'NASDAQ',
+            'ticker': 'AAPL', 'lado': 'COMPRA', 'tipoOrden': 'MARKET', 'cantidad': '10',
+            'moneda': 'USD', 'reservaId': str(uuid.uuid4()), 'precioLimite': None, 'precioStop': None,
+        })
+        sobre['productor'] = 'ms04'
+        sobres.append(sobre)
+    return {'publicados_confirmados': publicar_sobres(sobres), 'usuario_id': str(usuario)}
+
+
+def publicar_sobres(sobres):
+    """Conserva el sobre exacto para poder reproducir entregas idénticas de RabbitMQ."""
+    import pika
+    from django.conf import settings
+
+    from ejecucion.mensajeria.rabbit import conectar
+    from ejecucion.mensajeria.sobre import serializar
+
     eventos = []
     conexion = conectar()
     try:
         canal = conexion.channel()
         canal.confirm_delivery()
-        for _ in range(numero):
-            orden_id = str(uuid.uuid4())
-            sobre = crear_sobre('OrdenLista', {
-                'ordenId': orden_id, 'usuarioId': str(usuario), 'mercadoCodigo': 'NASDAQ',
-                'ticker': 'AAPL', 'lado': 'COMPRA', 'tipoOrden': 'MARKET', 'cantidad': '10',
-                'moneda': 'USD', 'reservaId': str(uuid.uuid4()), 'precioLimite': None, 'precioStop': None,
-            })
-            # Se representa al productor ausente ms04, conservando el sobre plano real.
-            sobre['productor'] = 'ms04'
+        for sobre in sobres:
             canal.basic_publish(
                 exchange=settings.RABBITMQ_EXCHANGE, routing_key='OrdenLista', body=serializar(sobre),
                 properties=pika.BasicProperties(message_id=sobre['eventId'], content_type='application/json',
                                                 delivery_mode=2), mandatory=True,
             )
-            eventos.append({'event_id': sobre['eventId'], 'orden_id': orden_id})
+            eventos.append({'event_id': sobre['eventId'], 'orden_id': sobre['ordenId'], 'sobre': sobre})
     finally:
         conexion.close()
     # No se insertan OrdenExterna ni EventoInbox: eso debe hacerlo el consumidor.
-    return {'publicados_confirmados': eventos, 'usuario_id': str(usuario)}
+    return eventos
 
 
 def estado(usuario, orden_id=None):
