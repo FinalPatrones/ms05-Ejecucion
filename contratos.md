@@ -14,6 +14,7 @@
 | GET | `/interno/ordenes/{id}/estado-externo` | Interno (ms04) | Estado de la orden en el broker, antes de cancelar. |
 | POST | `/interno/ordenes/{id}/cancelar` | Interno (ms04) | Solicita la cancelación en el broker. |
 | GET | `/interno/cuentas/{usuarioId}` | Interno | Estado de la cuenta del usuario en el broker. |
+| GET | `/interno/transferencias?movimiento_id=…` | Interno (ms06), sin token | **25-nov:** estado en el broker de los depósitos y retiros de ms06 (hasta 50 por consulta). Solo lectura. |
 | POST | `/admin/conciliacion` | JWT · administrador | Dispara una conciliación manual. |
 | GET | `/admin/broker/estado` | JWT · administrador | Salud de la conexión con el broker. |
 
@@ -209,6 +210,29 @@ Si falta un dato obligatorio, la cuenta queda `RECHAZADA` con el motivo `falta e
 
 - `campos`: campos del formulario de ms01 que Alpaca objetó (`nombre`, `apellido`, `fechaNacimiento`, `numeroDocumento`, `paisCiudadania`, `paisNacimiento`, `paisResidenciaFiscal`, `correo`, `telefono`, `direccion.linea`, `direccion.ciudad`, `direccion.departamento`, `direccion.codigoPostal`, `direccion.pais`). Puede venir vacío si el mensaje no nombra ninguno.
 - `interno`: `true` si el rechazo no depende del usuario (acuerdos o fuentes de fondos mal mapeados): el aviso le dice que el equipo lo revisa en lugar de pedirle corregir.
+
+### `GET /interno/transferencias?movimiento_id=<uuid>&movimiento_id=<uuid>…`
+
+ms06 lo consulta antes de aceptar un retiro: lo depositado que Alpaca aún no liquida no se puede retirar (Alpaca rechazaría la transferencia de salida). También lo usa para mostrar si un retiro ya llegó al banco. Va **sin `X-Internal-Token`**: es solo lectura y `/interno/*` solo existe en la red backend.
+
+`200` (los movimientos que ms05 aún no registró no aparecen):
+
+```json
+{ "transferencias": [
+  { "movimientoId": "uuid", "operacion": "DEPOSITO | RETIRO",
+    "estado": "PENDIENTE | ENVIADA | COMPLETADA | RECHAZADA",
+    "estadoBroker": "QUEUED | SENT_TO_CLEARING | COMPLETE | … | null",
+    "monto": "100.00", "actualizadoEn": "2026-11-25T12:00:00+00:00" } ] }
+```
+
+`400` sin `movimiento_id`, con más de 50 o con uno que no sea UUID.
+
+| Estado | Significado |
+|---|---|
+| `PENDIENTE` | Aún no se envía al broker (cuenta sin activar o falla temporal). |
+| `ENVIADA` | Alpaca la aceptó; falta que se liquide. |
+| `COMPLETADA` | Liquidada: en un depósito, el dinero ya se puede retirar; en un retiro, ya salió al banco. |
+| `RECHAZADA` | Alpaca la rechazó o devolvió; ms06 la revirtió. |
 
 ### `GET /interno/cuentas/{usuarioId}`
 

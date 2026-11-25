@@ -229,7 +229,7 @@ La misma imagen corre cuatro procesos; solo cambia el `command` en el compose de
 
 | Servicio | Comando | Qué hace |
 |---|---|---|
-| `ms05` | `gunicorn config.wsgi:application --bind 0.0.0.0:8000` (por defecto) | API: `/salud`, `/interno/cuentas/{usuarioId}`. Con `MS05_MIGRAR=1` aplica las migraciones al arrancar. |
+| `ms05` | `gunicorn config.wsgi:application --bind 0.0.0.0:8000` (por defecto) | API: `/salud`, `/interno/cuentas/{usuarioId}`, `/interno/transferencias` (estado de depósitos y retiros para ms06). Con `MS05_MIGRAR=1` aplica las migraciones al arrancar. |
 | `ms05-consumidor` | `python manage.py consumir_eventos` | Escucha `UsuarioRegistrado` y deja la cuenta `PENDIENTE` (inbox por `eventId`). No llama a Alpaca. |
 | `ms05-trabajador` | `python manage.py trabajador_cuentas` | Cada 5 s crea en Alpaca las cuentas pendientes (backoff exponencial, respeta `429` y `Retry-After`) y escribe `CuentaBrokerCreada` en el outbox. |
 | `ms05-publicador` | `python manage.py publicar_outbox` | Publica en RabbitMQ los eventos pendientes del outbox. |
