@@ -88,6 +88,30 @@ def estado_transferencias(request):
 
 
 @require_GET
+def retirable(request, usuario_id):
+    """GET /interno/cuentas/{usuarioId}/retirable: efectivo que Alpaca deja retirar ya.
+
+    Alpaca retiene los depósitos ACH unos días aunque estén COMPLETE; un retiro por encima de
+    ``cash_withdrawable`` responde 403. ms06 lo consulta antes de aceptar un retiro. Solo
+    lectura y sin X-Internal-Token, como /interno/transferencias. ``cashWithdrawable`` es null
+    si el broker configurado no lo informa (simulado): ms06 no limita.
+    """
+    cuenta = CuentaBroker.objects.filter(usuario_id=usuario_id).first()
+    if cuenta is None or cuenta.estado != CuentaBroker.Estado.ACTIVA or not cuenta.alpaca_account_id:
+        return JsonResponse({'cashWithdrawable': '0', 'liberaEn': None})
+    broker = obtener_broker()
+    cliente = getattr(broker, 'cliente', broker)
+    if not hasattr(cliente, 'retirable'):
+        return JsonResponse({'cashWithdrawable': None, 'liberaEn': None})
+    datos = cliente.retirable(str(cuenta.alpaca_account_id))
+    if datos is None:
+        return JsonResponse({'detail': 'el broker no respondió'}, status=503)
+    libera = datos['libera_en']
+    return JsonResponse({'cashWithdrawable': format(datos['cash_withdrawable'], 'f'),
+                         'liberaEn': libera.isoformat() if libera else None})
+
+
+@require_GET
 def estado_externo(request, orden_id):
     """Consulta el estado de una orden en Alpaca y sincroniza sus cambios."""
     error = _requiere_token_interno(request)

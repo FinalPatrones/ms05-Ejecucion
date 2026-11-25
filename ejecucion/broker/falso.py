@@ -100,6 +100,15 @@ class BrokerOrdenesFalso(BrokerCuentasFalso):
         self.estados_transferencia[referencia] = self.estado_transferencia
         return ResultadoOperacion.ok(referencia=referencia)
 
+    # Lo que Alpaca deja retirar ya (None: no responde) y cuándo se libera la retención.
+    efectivo_retirable = Decimal('1000000')
+    libera_en = None
+
+    def retirable(self, _account_id):
+        if self.efectivo_retirable is None:
+            return None
+        return {'cash_withdrawable': self.efectivo_retirable, 'libera_en': self.libera_en}
+
     # Estado que tendrán las transferencias nuevas al consultarlas (COMPLETE, QUEUED, RETURNED…).
     estado_transferencia = 'COMPLETE'
     motivo_transferencia = None

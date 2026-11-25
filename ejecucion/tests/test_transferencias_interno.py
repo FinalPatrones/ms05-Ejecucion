@@ -1,11 +1,14 @@
 """GET /interno/transferencias: estado en el broker de los depósitos y retiros de ms06."""
 
 import uuid
+from datetime import UTC, datetime
 from decimal import Decimal
+from unittest import mock
 
 from django.test import Client, TestCase
 
-from ejecucion.models import Transferencia
+from ejecucion.broker.falso import BrokerOrdenesFalso
+from ejecucion.models import CuentaBroker, Transferencia
 
 URL = '/interno/transferencias'
 
@@ -55,3 +58,41 @@ class EstadoTransferenciasTests(TestCase):
     def test_solo_acepta_get(self):
         self.assertEqual(self.cliente.post(URL).status_code, 403)  # CSRF antes que el 405
         self.assertEqual(Client().post(URL).status_code, 405)
+
+
+class RetirableTests(TestCase):
+    """GET /interno/cuentas/{usuarioId}/retirable: lo que Alpaca deja retirar ya."""
+
+    def setUp(self):
+        self.usuario = uuid.uuid4()
+        self.url = f'/interno/cuentas/{self.usuario}/retirable'
+        self.broker = BrokerOrdenesFalso()
+        parche = mock.patch('ejecucion.views.obtener_broker', return_value=self.broker)
+        parche.start()
+        self.addCleanup(parche.stop)
+
+    def cuenta(self, estado=CuentaBroker.Estado.ACTIVA):
+        CuentaBroker.objects.create(usuario_id=self.usuario, alpaca_account_id=uuid.uuid4(), estado=estado)
+
+    def test_devuelve_el_efectivo_retirable_y_cuando_se_libera(self):
+        self.cuenta()
+        self.broker.efectivo_retirable = Decimal('0')
+        self.broker.libera_en = datetime(2026, 11, 25, 14, 30, tzinfo=UTC)
+        r = Client().get(self.url)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {'cashWithdrawable': '0', 'liberaEn': '2026-11-25T14:30:00+00:00'})
+
+    def test_sin_cuenta_activa_no_hay_nada_retirable(self):
+        self.assertEqual(Client().get(self.url).json(), {'cashWithdrawable': '0', 'liberaEn': None})
+        self.cuenta(CuentaBroker.Estado.PENDIENTE)
+        self.assertEqual(Client().get(self.url).json()['cashWithdrawable'], '0')
+
+    def test_si_alpaca_no_responde_es_503(self):
+        self.cuenta()
+        self.broker.efectivo_retirable = None
+        self.assertEqual(Client().get(self.url).status_code, 503)
+
+    def test_un_broker_que_no_lo_informa_no_limita(self):
+        self.cuenta()
+        with mock.patch('ejecucion.views.obtener_broker', return_value=object()):
+            self.assertEqual(Client().get(self.url).json(), {'cashWithdrawable': None, 'liberaEn': None})
