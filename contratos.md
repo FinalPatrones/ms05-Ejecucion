@@ -14,6 +14,7 @@
 | GET | `/interno/ordenes/{id}/estado-externo` | Interno (ms04) | Estado de la orden en el broker, antes de cancelar. |
 | POST | `/interno/ordenes/{id}/cancelar` | Interno (ms04) | Solicita la cancelación en el broker. |
 | GET | `/interno/cuentas/{usuarioId}` | Interno | Estado de la cuenta del usuario en el broker. |
+| GET | `/interno/cuentas/{usuarioId}/retirable` | Interno (ms06), sin token | **25-nov:** `{cashWithdrawable, liberaEn}`: lo que Alpaca deja retirar ya (retiene los depósitos ACH unos días, `hold_until`) y cuándo se libera la retención más próxima. `cashWithdrawable` null si el broker es el simulado; 503 si Alpaca no responde. |
 | GET | `/interno/transferencias?movimiento_id=…` | Interno (ms06), sin token | **25-nov:** estado en el broker de los depósitos y retiros de ms06 (hasta 50 por consulta). Solo lectura. |
 | POST | `/admin/conciliacion` | JWT · administrador | Dispara una conciliación manual. |
 | GET | `/admin/broker/estado` | JWT · administrador | Salud de la conexión con el broker. |

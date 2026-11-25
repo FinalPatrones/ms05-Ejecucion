@@ -8,12 +8,14 @@ import logging
 import re
 import time
 import unicodedata
+from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
 
 import httpx
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from ..dominio.resultados import ResultadoIdentificacion
 from ..infraestructura.constructor_solicitud import TipoOrdenNoSoportada
@@ -30,6 +32,8 @@ log = logging.getLogger(__name__)
 # Margen para renovar el token antes de que venza.
 MARGEN_TOKEN_SEGUNDOS = 60
 LARGO_MAXIMO_MOTIVO = 500
+# Transferencias que no retienen dinero (su hold_until no cuenta).
+TRANSFERENCIA_FALLIDA = ('REJECTED', 'CANCELED', 'RETURNED', 'FAILED')
 
 
 class DatosIncompletos(ValueError):
@@ -480,6 +484,31 @@ class AlpacaBrokerOrdenes(AlpacaBrokerCuentas):
                 return ResultadoOperacion.ok(referencia=str(t.get('status') or '').upper(),
                                              motivo=t.get('reason') or None)
         return ResultadoOperacion.reintentar('la transferencia no aparece en el broker')
+
+    def retirable(self, account_id):
+        """Efectivo que Alpaca deja retirar ya y cuándo se libera la retención más próxima.
+
+        Alpaca retiene los depósitos ACH unos días (``hold_until``) aunque estén COMPLETE: en ese
+        tiempo sirven para comprar, pero una transferencia de salida responde 403. Devuelve
+        ``{'cash_withdrawable': Decimal, 'libera_en': datetime | None}`` o None si no responde.
+        """
+        r, error = self._llamar('GET', f'/v1/trading/accounts/{account_id}/account')
+        if error or not r.is_success:
+            return None
+        try:
+            efectivo = Decimal(str(r.json().get('cash_withdrawable') or '0'))
+        except (InvalidOperation, ValueError):
+            return None
+        libera_en = None
+        r, error = self._llamar('GET', f'/v1/accounts/{account_id}/transfers',
+                                params={'direction': 'INCOMING', 'limit': 100})
+        if not error and r.is_success:
+            ahora = timezone.now()
+            retenidas = [parse_datetime(str(t['hold_until'])) for t in r.json() or []
+                         if t.get('hold_until') and str(t.get('status') or '').upper() not in TRANSFERENCIA_FALLIDA]
+            futuras = [h for h in retenidas if h and h > ahora]
+            libera_en = min(futuras) if futuras else None
+        return {'cash_withdrawable': efectivo, 'libera_en': libera_en}
 
     def _relacion_ach(self, account_id):
         """La relación ACH de la cuenta; si no existe, la crea con la cuenta bancaria ficticia del sandbox."""

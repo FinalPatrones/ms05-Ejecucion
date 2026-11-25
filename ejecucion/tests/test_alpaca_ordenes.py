@@ -105,3 +105,41 @@ class AlpacaOrdenesTests(SimpleTestCase):
             side_effect=[httpx.Response(422, json={'message': 'monto inválido'}), httpx.Response(503)])
         self.assertEqual(self.broker.transferir(CUENTA, 'OUTGOING', '5').tipo, 'RECHAZADO')
         self.assertEqual(self.broker.transferir(CUENTA, 'OUTGOING', '5').tipo, 'REINTENTAR')
+
+
+class AlpacaRetirableTests(SimpleTestCase):
+    """cash_withdrawable y la retención (hold_until) de los depósitos ACH."""
+
+    def setUp(self):
+        self.http = respx.mock(assert_all_mocked=True, assert_all_called=False)
+        self.http.start()
+        self.addCleanup(self.http.stop)
+        self.http.post(TOKEN_URL).respond(200, json={'access_token': 't', 'expires_in': 3600})
+        self.broker = AlpacaBrokerOrdenes(BASE, TOKEN_URL, 'id', 'secreto')
+        self.cuenta = f'{BASE}/v1/trading/accounts/{CUENTA}/account'
+        self.transferencias = f'{BASE}/v1/accounts/{CUENTA}/transfers'
+
+    def test_devuelve_lo_retirable_y_la_retencion_mas_proxima(self):
+        self.http.get(self.cuenta).respond(200, json={'cash': '30100.57', 'cash_withdrawable': '0'})
+        self.http.get(self.transferencias).respond(200, json=[
+            {'status': 'COMPLETE', 'hold_until': '2999-01-05T14:30:00Z'},
+            {'status': 'COMPLETE', 'hold_until': '2999-01-02T14:30:00Z'},
+            {'status': 'RETURNED', 'hold_until': '2998-01-01T14:30:00Z'},
+            {'status': 'COMPLETE', 'hold_until': '2020-01-01T14:30:00Z'},
+            {'status': 'COMPLETE', 'hold_until': None},
+        ])
+        r = self.broker.retirable(CUENTA)
+        self.assertEqual(str(r['cash_withdrawable']), '0')
+        self.assertEqual(r['libera_en'].isoformat(), '2999-01-02T14:30:00+00:00')
+
+    def test_sin_retenciones_o_sin_lista_no_hay_fecha(self):
+        self.http.get(self.cuenta).respond(200, json={'cash_withdrawable': '120.50'})
+        self.http.get(self.transferencias).respond(500)
+        r = self.broker.retirable(CUENTA)
+        self.assertEqual((str(r['cash_withdrawable']), r['libera_en']), ('120.50', None))
+
+    def test_si_alpaca_no_responde_es_none(self):
+        self.http.get(self.cuenta).mock(side_effect=[httpx.Response(503), httpx.Response(200, json={
+            'cash_withdrawable': 'no-es-numero'})])
+        self.assertIsNone(self.broker.retirable(CUENTA))
+        self.assertIsNone(self.broker.retirable(CUENTA))
